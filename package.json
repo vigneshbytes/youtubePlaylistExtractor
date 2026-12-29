@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "lint": "html-validate index.html",
+    "test": "node --test test/page.test.js"
+  },
+  "devDependencies": {
+    "html-validate": "11.30.0",
+    "playwright": "1.63.0"
+  }
+}

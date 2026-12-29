@@ -4,36 +4,64 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- The page itself may only talk to YouTube: no other host, no external scripts. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://www.youtube.com https://youtube.googleapis.com; frame-src https://www.youtube.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://www.youtube.com https://youtube.googleapis.com; frame-src https://www.youtube.com; base-uri 'none'; form-action 'none'">
 <meta name="description" content="Paste a YouTube playlist link, get every video link in order.">
 <link rel="preconnect" href="https://www.youtube.com">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:title" content="YouTube Playlist Link Extractor">
+<meta property="og:description" content="Paste a YouTube playlist link, get every video link in order.">
+<meta property="og:url" content="https://vigneshbytes.github.io/youtubePlaylistExtractor/">
+<meta property="og:image" content="https://vigneshbytes.github.io/youtubePlaylistExtractor/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://vigneshbytes.github.io/youtubePlaylistExtractor/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23171717'/%3E%3Cpath d='M7 10h18M7 22h12' stroke='%23fafafa' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M7 16h11' stroke='%23ff6f5b' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <title>YouTube Playlist Link Extractor</title>
 <style>
-/* Neutral greys everywhere; the red is kept for the playhead, opened videos and focus. */
+/* Neutral greys everywhere; the red is kept for the playhead, opened videos and errors. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fafafa, #141415);
-  --card: light-dark(#fff, #19191b);
-  --raised: light-dark(#f1f1f2, #232325);
-  --line: light-dark(rgb(23 23 23 / 10%), rgb(237 237 237 / 10%));
-  --ink: light-dark(#171717, #ededed);
-  --second: light-dark(#525252, #a1a1a6);
-  --muted: light-dark(#6e6e6e, #8b8b91);
-  --accent: light-dark(#c8321f, #ff6f5b);
+  --bg: #fafafa;
+  --card: #fff;
+  --raised: #f1f1f2;
+  --line: rgb(23 23 23 / 10%);
+  --edge: #8a8a8a;
+  --ink: #171717;
+  --second: #525252;
+  --muted: #6e6e6e;
+  --accent: #c8321f;
   --ease: 140ms cubic-bezier(.22, 1, .36, 1);
 }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141415;
+    --card: #19191b;
+    --raised: #232325;
+    --line: rgb(237 237 237 / 10%);
+    --edge: #707075;
+    --ink: #ededed;
+    --second: #a1a1a6;
+    --muted: #8b8b91;
+    --accent: #ff6f5b;
+  }
+}
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 400 15px/20px system-ui, sans-serif; }
-main { max-width: 768px; margin: 0 auto; padding: 64px 24px 96px; }
-h1 { margin: 0 0 8px; font-size: 28px; line-height: 32px; font-weight: 500; }
-h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
+html { scroll-padding-top: 80px; } /* keep focused rows clear of the sticky bar */
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 .9375rem/1.25rem system-ui, sans-serif; }
+main { max-width: 768px; margin: 0 auto; padding: 64px 24px; }
+h1 { margin: 0 0 8px; font-size: 1.75rem; line-height: 2rem; font-weight: 500; }
+h2 { margin: 0; font-size: inherit; line-height: inherit; font-weight: 500; font-variant-numeric: tabular-nums; }
 a { color: inherit; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-input[type="text"], input[type="password"] { width: 100%; min-width: 0; height: 48px; padding: 0 12px; font: inherit; font-size: 16px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+input[type="text"], input[type="password"] { width: 100%; min-width: 0; height: 48px; padding: 0 12px; font: inherit; font-size: 1rem; text-overflow: ellipsis; color: var(--ink); background: var(--card); border: 1px solid var(--edge); border-radius: 10px; }
 input:focus-visible { outline-offset: -1px; }
+input[aria-invalid] { border-color: var(--accent); outline-color: var(--accent); }
 input::placeholder { color: var(--muted); opacity: 1; }
-input[type="checkbox"] { margin: 0 8px 0 0; accent-color: var(--ink); vertical-align: -1px; }
+input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var(--ink); }
+.check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.check label { flex: 1; padding: 12px 0; }
 
 button { height: 48px; padding: 0 20px; font: inherit; font-weight: 500; color: var(--bg); background: var(--ink); border: 1px solid transparent; border-radius: 10px; cursor: pointer; transition: background-color var(--ease), color var(--ease), border-color var(--ease), transform var(--ease); }
 button:active { transform: scale(.98); }
@@ -44,34 +72,41 @@ button.link { height: auto; padding: 0; color: inherit; background: none; border
 
 form label { color: var(--second); }
 .row { display: flex; gap: 8px; margin-top: 24px; }
-details { margin-top: 12px; color: var(--second); }
-summary { width: fit-content; font-size: 14px; cursor: pointer; border-radius: 4px; }
-details input[type="password"] { margin: 8px 0 12px; }
-details > div { padding-top: 16px; }
-#status { min-height: 20px; margin: 16px 0; color: var(--second); }
+details { margin-top: 4px; color: var(--second); }
+summary { width: fit-content; padding: 12px 0; font-size: .875rem; cursor: pointer; border-radius: 4px; }
+details input[type="password"] { margin: 8px 0 0; }
+details > div { padding: 4px 0 8px; }
+#status { min-height: 1.25rem; margin: 0 0 8px; color: var(--second); }
 #status.error { color: var(--accent); }
 
-.bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; height: 64px; background: var(--bg); }
+.bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; background: var(--bg); }
 #copy { height: 40px; min-width: 144px; }
 /* The playhead: fills like a video's progress bar while titles arrive. */
 progress { appearance: none; position: absolute; inset: auto 0 0; width: 100%; height: 2px; border: 0; background: var(--line); color: var(--accent); }
 progress::-webkit-progress-bar { background: none; }
 progress::-webkit-progress-value { background: var(--accent); }
 progress::-moz-progress-bar { background: var(--accent); }
+/* No length known yet: a short piece runs along the line until YouTube answers. */
+progress:indeterminate { background: linear-gradient(var(--accent) 0 0) 0 0 / 24% 100% no-repeat var(--line); animation: seek 1.2s cubic-bezier(.22, 1, .36, 1) infinite; }
+progress:indeterminate::-moz-progress-bar { background: none; }
+@keyframes seek { from { background-position-x: -32%; } to { background-position-x: 132%; } }
 
 ol { margin: 0; padding: 0; list-style: none; counter-reset: n; }
 li { counter-increment: n; border-bottom: 1px solid var(--line); }
 li a, .blank { position: relative; display: flex; gap: 12px; padding: 12px; }
 li a { text-decoration: none; overflow-wrap: anywhere; transition: background-color var(--ease); }
-li a::before, .blank::before { content: counter(n); flex: none; min-width: 28px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-li a.pending { color: var(--muted); }
+li a::before, .blank::before { content: counter(n); flex: none; min-width: max(28px, calc(var(--digits, 1) * 1ch)); text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+li a.pending, li a.unknown { color: var(--muted); }
 li a:focus-visible { outline-offset: -2px; }
 /* Opened videos get a short piece of playhead under their number. */
 li a.opened { color: var(--second); }
-li a.opened::after { content: ""; position: absolute; left: 20px; top: 34px; width: 20px; height: 2px; background: var(--accent); }
+li a.opened::after { content: ""; position: absolute; left: 20px; top: calc(14px + 1.25rem); width: 20px; height: 2px; background: var(--accent); }
 .blank::after { content: ""; width: 48%; height: 8px; margin: 6px 0; border-radius: 4px; background: var(--raised); }
 .blank:nth-child(3n+2)::after { width: 64%; }
 .blank:nth-child(4n+3)::after { width: 36%; }
+
+footer { margin-top: 32px; font-size: .875rem; color: var(--muted); }
+footer a, noscript { color: var(--second); }
 
 @media (hover: hover) {
   button:enabled:hover { background: var(--second); }
@@ -79,8 +114,9 @@ li a.opened::after { content: ""; position: absolute; left: 20px; top: 34px; wid
   button.link:hover { color: var(--ink); background: none; }
   li a:hover { background: var(--raised); }
 }
-@media (max-width: 560px) { main { padding: 32px 16px 64px; } h1 { font-size: 24px; line-height: 28px; } }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (max-width: 560px) { main { padding: 32px 16px; } h1 { font-size: 1.5rem; line-height: 1.75rem; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (forced-colors: active) { progress, li a.opened::after { forced-color-adjust: none; --line: GrayText; --accent: Highlight; } }
 /* YouTube's player has to be on screen to work within its rules; keep it out of the way. */
 #player iframe { position: fixed; z-index: 2; right: 16px; bottom: 16px; border: 0; border-radius: 12px; }
 </style>
@@ -91,7 +127,7 @@ li a.opened::after { content: ""; position: absolute; left: 20px; top: 34px; wid
   <form id="form" novalidate>
     <label for="playlist">Paste a playlist link to get every video link in order</label>
     <div class="row">
-      <input id="playlist" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus placeholder="youtube.com/playlist?list=…">
+      <input id="playlist" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="status" placeholder="Playlist link or ID">
       <button type="submit">Extract</button>
     </div>
     <details id="options">
@@ -99,19 +135,21 @@ li a.opened::after { content: ""; position: absolute; left: 20px; top: 34px; wid
       <div>
         <label for="key">YouTube Data API key, sent only to Google (<a href="https://developers.google.com/youtube/v3/getting-started">get one</a>)</label>
         <input id="key" type="password" autocomplete="current-password">
-        <input id="remember" type="checkbox"><label for="remember">Remember in this browser</label>
+        <div class="check"><input id="remember" type="checkbox"><label for="remember">Remember in this browser</label></div>
       </div>
     </details>
   </form>
+  <noscript><p>This page needs JavaScript to read playlists. Turn it on and reload.</p></noscript>
   <p id="status" role="status"></p>
   <section aria-labelledby="count">
     <div class="bar">
-      <h2 id="count">Videos</h2>
+      <h2 id="count" aria-live="polite">Videos</h2>
       <button id="copy" type="button" aria-live="polite" disabled>Copy all links</button>
       <progress id="progress" value="0" aria-label="Titles loaded"></progress>
     </div>
     <ol id="list"></ol>
   </section>
+  <footer>Runs in your browser, with links straight from YouTube. <a href="https://github.com/vigneshbytes/youtubePlaylistExtractor">Source code</a></footer>
   <div id="player"></div>
 </main>
 
@@ -135,7 +173,7 @@ const opened = new Set(store.get('ytpe.opened').split(' '));
 
 function parsePlaylistId(text) {
   const value = text.trim();
-  const match = value.match(/[?&#]list=([\w-]+)/);
+  const match = value.match(/[?&#;]list=([\w-]+)/);
   if (match) return match[1];
   return /^[\w-]{10,}$/.test(value) ? value : '';
 }
@@ -147,8 +185,10 @@ function idsFromPlayer(listId, signal) {
     const frame = document.createElement('iframe');
     const send = () => frame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT);
     const poll = setInterval(send, 100);
+    let failed;
     const finish = (settle, value) => {
       clearInterval(poll);
+      clearTimeout(failed);
       clearTimeout(timer);
       removeEventListener('message', onMessage);
       signal.removeEventListener('abort', onAbort);
@@ -164,7 +204,8 @@ function idsFromPlayer(listId, signal) {
       if (data.info?.playlist?.length) {
         finish(resolve, data.info.playlist);
       } else if (data.event === 'onError') {
-        finish(reject, new Error('YouTube would not open this playlist. It may be private, deleted or mistyped.'));
+        // The error can be about the first video only, so allow the list a moment to arrive.
+        failed ??= setTimeout(() => finish(reject, new Error('YouTube would not open this playlist. It may be private, deleted or mistyped.', { cause: 'playlist' })), 700);
       }
     };
     addEventListener('message', onMessage);
@@ -177,47 +218,81 @@ function idsFromPlayer(listId, signal) {
   });
 }
 
+// fetch() alone can hang for minutes; give up after 10 seconds.
+async function request(url, signal, headers) {
+  signal.throwIfAborted();
+  const limit = new AbortController();
+  const stop = () => limit.abort(signal.reason);
+  const timer = setTimeout(() => limit.abort(new Error('no answer from YouTube')), 10000);
+  signal.addEventListener('abort', stop);
+  try {
+    const res = await fetch(url, { signal: limit.signal, headers });
+    const body = await res.json().catch(error => {
+      if (limit.signal.aborted) throw error;
+      return {};
+    });
+    return { ok: res.ok, status: res.status, body };
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 // Optional source with no 200-video limit: the official Data API with the visitor's key.
 async function videosFromApi(listId, key, signal) {
   const videos = [];
   let pageToken = '';
   do {
     const params = new URLSearchParams({ part: 'snippet', maxResults: 50, playlistId: listId, ...(pageToken && { pageToken }) });
-    const res = await fetch(`${API}?${params}`, { signal, headers: { 'X-Goog-Api-Key': key } });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error?.message?.replace(/<[^>]*>/g, '') || `HTTP ${res.status}`);
-    for (const { snippet } of body.items) videos.push({ id: snippet.resourceId.videoId, title: snippet.title });
+    const { ok, status, body } = await request(`${API}?${params}`, signal, { 'X-Goog-Api-Key': key });
+    if (!ok) throw new Error(body.error?.message?.replace(/<[^>]*>/g, '') || `HTTP ${status}`);
+    for (const { snippet } of body.items ?? []) videos.push({ id: snippet.resourceId.videoId, title: snippet.title });
     setStatus(`Loaded ${videos.length} videos…`);
     pageToken = body.nextPageToken || '';
   } while (pageToken);
   return videos;
 }
 
+// Titles are cached for 30 days, then fetched again in case they were renamed.
+const titles = (() => {
+  try {
+    const saved = JSON.parse(store.get('ytpe.titles'));
+    if (Date.now() - saved.since < 30 * 864e5) return saved;
+  } catch { /* nothing usable saved */ }
+  return { since: Date.now(), byId: {} };
+})();
+let unsaved = false;
+function saveTitles() {
+  if (!unsaved) return;
+  unsaved = false;
+  store.set('ytpe.titles', JSON.stringify({ since: titles.since, byId: Object.fromEntries(Object.entries(titles.byId).slice(-5000)) }));
+}
+addEventListener('pagehide', saveTitles);
+
 // Titles come from YouTube's public oEmbed endpoint, one request per video. To stay
 // welcome: few at a time, cached, and all workers back off together when throttled.
 async function fillTitles(videos, signal, onTitle) {
-  let cache = {};
-  try { cache = JSON.parse(store.get('ytpe.titles')) || {}; } catch { /* start fresh */ }
-  const queue = videos.filter(video => {
-    if (!Object.hasOwn(cache, video.id)) return true;
-    onTitle(video, cache[video.id]);
-    return false;
-  });
+  const { byId } = titles;
+  const fromCache = video => Object.hasOwn(byId, video.id) && (onTitle(video, byId[video.id]), true);
+  const queue = videos.filter(video => !fromCache(video));
   let resumeAt = 0, strikes = 0, missing = 0;
 
   async function worker() {
     for (let video; !signal.aborted && (video = queue.shift());) {
       while (Date.now() < resumeAt) await sleep(resumeAt - Date.now());
+      if (fromCache(video)) continue; // the same video can be in a playlist twice
       if (strikes >= 5) { missing++; continue; } // still throttled: stop asking
       const started = Date.now();
-      const res = await fetch(`${YT}/oembed?${new URLSearchParams({ format: 'json', url: watchUrl(video.id) })}`, { signal }).catch(() => null);
-      if (signal.aborted) return;
-      if (res?.ok) {
-        const title = (await res.json().catch(() => ({}))).title;
+      const res = await request(`${YT}/oembed?${new URLSearchParams({ format: 'json', url: watchUrl(video.id) })}`, signal).catch(() => null);
+      if (signal.aborted) break;
+      if (res?.ok && res.body.title) {
         strikes = 0;
-        if (title) { cache[video.id] = title; onTitle(video, title); } else missing++;
+        unsaved = true;
+        byId[video.id] = res.body.title;
+        onTitle(video, res.body.title);
       } else if (!res || res.status === 429 || res.status >= 500) {
-        queue.push(video);
+        video.tries = (video.tries || 0) + 1;
+        if (video.tries < 3) queue.push(video); else missing++;
         if (started >= resumeAt) { // count a burst of parallel failures once
           resumeAt = Date.now() + 1000 * 2 ** strikes + Math.random() * 500;
           strikes++;
@@ -228,13 +303,15 @@ async function fillTitles(videos, signal, onTitle) {
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
-  store.set('ytpe.titles', JSON.stringify(Object.fromEntries(Object.entries(cache).slice(-5000))));
+  saveTitles();
   return { missing, throttled: strikes >= 5 };
 }
 
 function render(videos) {
   links = videos.map(video => watchUrl(video.id));
-  $('count').textContent = `${videos.length} video${videos.length === 1 ? '' : 's'}`;
+  $('count').textContent = `${videos.length.toLocaleString('en')} video${videos.length === 1 ? '' : 's'}`;
+  $('list').style.setProperty('--digits', String(videos.length).length);
+  $('progress').value = 0;
   $('list').replaceChildren(...videos.map(video => {
     const item = document.createElement('li');
     video.link = document.createElement('a');
@@ -251,14 +328,16 @@ function render(videos) {
 }
 
 // Before there is a list, show the numbered rows it will fill, so nothing jumps later.
-function renderBlank(heading) {
+function renderBlank(heading, busy = false) {
   $('count').textContent = heading;
   $('copy').disabled = true;
-  $('progress').value = 0;
+  $('list').style.removeProperty('--digits');
+  if (busy) $('progress').removeAttribute('value');
+  else $('progress').value = 0;
   $('list').replaceChildren(...Array.from({ length: 8 }, () => {
     const item = document.createElement('li');
     item.className = 'blank';
-    item.ariaHidden = 'true';
+    item.setAttribute('aria-hidden', 'true');
     return item;
   }));
 }
@@ -277,10 +356,12 @@ async function extract(listId, key, signal) {
       return setStatus('');
     } catch (error) {
       signal.throwIfAborted();
-      notes.push(`The API key did not work (${error.message}), so this used the player instead.`);
+      notes.push(`The API request failed (${error.message}), so this used the player instead.`);
     }
   }
-  const videos = (await idsFromPlayer(listId, signal)).map(id => ({ id }));
+  const slow = setTimeout(() => setStatus('YouTube is taking longer than usual.'), 4000);
+  const ids = await idsFromPlayer(listId, signal).finally(() => clearTimeout(slow));
+  const videos = ids.map(id => ({ id }));
   render(videos); // links are usable now; titles follow
   const capped = videos.length >= PLAYER_LIMIT;
   if (capped) notes.push(`These are the first ${PLAYER_LIMIT} videos. If the playlist is longer, you need an API key for the rest.`);
@@ -293,14 +374,20 @@ async function extract(listId, key, signal) {
   let done = 0;
   const { missing, throttled } = await fillTitles(videos, signal, (video, title) => {
     if (signal.aborted) return;
+    video.title = title;
     video.link.textContent = title;
     video.link.classList.remove('pending');
     $('progress').value = ++done / videos.length;
   });
   signal.throwIfAborted();
   $('progress').value = 0;
-  if (throttled) notes.push(`YouTube is limiting title lookups; ${missing} missing. The links are complete. Extract again later to fill in the rest.`);
-  else if (missing) notes.push(`${missing} title${missing === 1 ? ' is' : 's are'} unavailable (private, deleted or not embeddable).`);
+  if (throttled) notes.push(`YouTube did not answer for ${missing} titles. The links are complete. Extract again later to fill in the rest.`);
+  else for (const video of videos) {
+    if (video.title) continue;
+    video.link.textContent = `Title unavailable (${video.id})`;
+    video.link.classList.replace('pending', 'unknown');
+  }
+  if (missing && !throttled) notes.push(`${missing} title${missing === 1 ? ' is' : 's are'} unavailable (private, deleted or not embeddable).`);
   if (throttled || missing) showNotes();
 }
 
@@ -317,25 +404,35 @@ $('form').addEventListener('submit', async event => {
   const listId = parsePlaylistId($('playlist').value);
   const key = $('key').value.trim();
   renderBlank('Videos');
-  if (!listId) return setStatus('Paste a playlist link. It should contain “list=”.', true);
+  $('playlist').removeAttribute('aria-invalid');
+  if (!listId) {
+    $('playlist').setAttribute('aria-invalid', 'true');
+    $('playlist').focus();
+    return setStatus('Paste a playlist link. It should contain “list=”.', true);
+  }
   if (location.protocol === 'file:' && !key) return setStatus('YouTube’s player does not work from a file on disk. Open this page from a web address, or add an API key.', true);
+
+  if (!navigator.onLine) return setStatus('You are offline. Reconnect and try again.', true);
 
   store.set('ytpe.key', $('remember').checked ? key : '');
   history.replaceState(null, '', `#list=${listId}`); // reload or share to get the same list
   setStatus('');
-  renderBlank('Reading playlist');
+  renderBlank('Reading playlist', true);
   try {
     await extract(listId, key, signal);
   } catch (error) {
     if (signal.aborted) return;
     renderBlank('Videos');
+    if (error.cause === 'playlist') $('playlist').setAttribute('aria-invalid', 'true');
     setStatus(error.message, true);
   }
 });
 
 // Pasting a playlist link is enough; no need to press the button.
 $('playlist').addEventListener('paste', () => setTimeout(() => {
-  if (parsePlaylistId($('playlist').value)) $('form').requestSubmit();
+  if (!parsePlaylistId($('playlist').value)) return;
+  $('form').requestSubmit();
+  $('playlist').select(); // so pasting again replaces the link
 }));
 $('playlist').addEventListener('focus', () => $('playlist').select());
 
@@ -373,6 +470,7 @@ function openFromAddress() {
 }
 addEventListener('hashchange', openFromAddress);
 openFromAddress();
+if (!location.hash && matchMedia('(hover: hover)').matches) $('playlist').focus(); // no surprise keyboard on phones
 </script>
 </body>
 </html>
