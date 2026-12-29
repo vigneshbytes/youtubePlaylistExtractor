@@ -274,8 +274,11 @@ Finished lines scroll above; the bar stays at the bottom.
    (as SurfSense saves it today, this plan, this plan with the video title repeated
    in headings), using Granite 311M with SurfSense's 85 / 15 blend, and keep whichever
    finds the right passage most often. Include Hindi text and English questions about it.
-3. **On the user's computer:** 5 videos, then one full playlist. This cannot be
-   tested in the cloud, because YouTube blocks it there.
+3. **Never on the user's computer.** Installers and the tool are tested only on GitHub's
+   clean, temporary Windows, macOS and Linux machines.
+4. **Real YouTube:** a few videos tried from the cloud, which YouTube often blocks. What
+   could not be confirmed that way is listed in the release notes as untested, and the
+   first release is marked as a preview.
 
 ## 9. Installing and the README
 
@@ -326,7 +329,7 @@ on a clean machine, then a second time over itself, then uninstall. YouTube is n
 | 3 | Live screen and final report |
 | 4 | `doctor`, installers, shortcut, `update`, `uninstall` |
 | 5 | Layout test, then settle the layout |
-| 6 | User tries the install line and 5 videos, fixes, first release with the new README |
+| 6 | Preview release with the new README, listing anything not confirmed with real YouTube |
 | 7 | The skill |
 
 ## 11. Limits
