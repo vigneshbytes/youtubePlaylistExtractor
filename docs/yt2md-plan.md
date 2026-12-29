@@ -100,8 +100,25 @@ when to run `yt2md resume`. No proxies, no cookies, no Google sign-in.
 | A passage is at most 480 tokens, about 350 English words | Keep paragraphs to 80 to 180 words, so none is cut mid-thought |
 | Only the passage's own text is embedded, not the file's title | Name the topic in headings |
 | YAML at the top is not understood, only indexed as text | Have no YAML block |
-| Ranking is about 65% meaning, 35% exact words | Keep names and terms exactly as spoken |
-| The default embedder is English-only | Warn that questions should be in the transcript's language |
+| Ranking blends meaning with exact words (see below) | Be clean prose, with names and terms exactly as spoken |
+
+**The embedding model in use: Granite Embedding 311M (Multilingual), 768 numbers per
+passage.** SurfSense's settings for it, against the bundled bge-small:
+
+| | bge-small | Granite 311M | Effect on the plan |
+|---|---|---|---|
+| Languages | English | Multilingual | No language warning. Captions stay in the spoken language, and mixed-language comments are kept |
+| Meaning / exact words | 65 / 35 | 85 / 15 | Clean text and repeated-text removal (rule 6) matter more; repeating keywords is not worth it |
+| Text read per passage | 512 tokens | 512 tokens | None |
+| Special prefix needed | No | No | None |
+
+The cutting size does not change with the model: SurfSense always measures it with
+bge-small's tokenizer. That tokenizer is made for English, so Hindi and other scripts
+probably fill a passage with fewer words. Paragraphs there are made shorter, to a
+size settled by the layout test.
+
+A larger model also indexes more slowly, so for hundreds of videos the report suggests
+uploading in parts. The files stay plain Markdown and work with other models too.
 
 ### Corrections to the research supplied
 
@@ -253,7 +270,8 @@ Finished lines scroll above; the bar stays at the bottom.
 2. **Layout test:** cut sample files with SurfSense's own splitting rules and check
    that no paragraph is broken. Then ask a fixed set of questions of three layouts
    (as SurfSense saves it today, this plan, this plan with the video title repeated
-   in headings) and keep whichever finds the right passage most often.
+   in headings), using Granite 311M with SurfSense's 85 / 15 blend, and keep whichever
+   finds the right passage most often. Include Hindi text and English questions about it.
 3. **On the user's computer:** 5 videos, then one full playlist. This cannot be
    tested in the cloud, because YouTube blocks it there.
 
