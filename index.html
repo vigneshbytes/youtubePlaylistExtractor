@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page itself may only talk to YouTube: no other host, no external scripts. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://www.youtube.com https://youtube.googleapis.com; frame-src https://www.youtube.com">
+<title>YouTube Playlist Link Extractor</title>
+<style>
+:root { color-scheme: light dark; }
+body { max-width: 800px; margin: 0 auto; padding: 24px 16px; font: 16px/1.5 system-ui, sans-serif; }
+input[type="text"], input[type="password"] { box-sizing: border-box; width: 100%; padding: 8px; font: inherit; }
+button { padding: 8px 14px; font: inherit; }
+form > * { margin: 0 0 12px; }
+li { overflow-wrap: anywhere; }
+iframe { display: block; border: 0; }
+</style>
+</head>
+<body>
+<h1>YouTube Playlist Link Extractor</h1>
+<form id="form">
+  <div>
+    <label for="playlist">Playlist URL or ID</label>
+    <input id="playlist" type="text" required autocomplete="off" placeholder="https://www.youtube.com/playlist?list=PL…">
+  </div>
+  <details>
+    <summary>More than 200 videos? Add an API key (optional)</summary>
+    <label for="key">YouTube Data API key, sent only to Google</label>
+    <input id="key" type="password" autocomplete="current-password">
+    <div><input id="remember" type="checkbox"> <label for="remember">Remember key in this browser</label></div>
+  </details>
+  <button id="submit" type="submit">Extract video links</button>
+</form>
+<p id="status" role="status"></p>
+<div id="player"></div>
+<section id="results" aria-labelledby="count" hidden>
+  <h2 id="count">Videos</h2>
+  <button id="copy" type="button">Copy all links</button>
+  <ol id="list"></ol>
+</section>
+
+<script>
+const YT = 'https://www.youtube.com';
+const API = 'https://youtube.googleapis.com/youtube/v3/playlistItems';
+const PLAYER_LIMIT = 200; // YouTube's player never exposes more than this
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const watchUrl = id => `${YT}/watch?v=${id}`;
+let links = [];
+
+// Storage can be blocked; everything still works without it.
+const store = {
+  get(name) { try { return localStorage.getItem(name) || ''; } catch { return ''; } },
+  set(name, value) { try { value ? localStorage.setItem(name, value) : localStorage.removeItem(name); } catch { /* ignore */ } },
+};
+
+function parsePlaylistId(text) {
+  const value = text.trim();
+  const match = value.match(/[?&]list=([\w-]+)/);
+  if (match) return match[1];
+  return /^[\w-]{10,}$/.test(value) ? value : '';
+}
+
+// Keyless source: YouTube's own embedded player, driven by the same messages its
+// IFrame API script sends, so no external script is loaded.
+function idsFromPlayer(listId) {
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    let ids = null;
+    const send = () => frame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT);
+    const poll = setInterval(send, 300);
+    const finish = (settle, value) => {
+      clearInterval(poll);
+      clearTimeout(timer);
+      removeEventListener('message', onMessage);
+      frame.remove();
+      settle(value);
+    };
+    const timer = setTimeout(() => finish(reject, new Error('YouTube’s player did not answer. An ad or privacy blocker may be blocking it; allow youtube.com here, or add an API key.')), 15000);
+    const onMessage = event => {
+      if (event.source !== frame.contentWindow || event.origin !== YT) return;
+      let data;
+      try { data = JSON.parse(event.data); } catch { return; }
+      if (data.info?.playlist?.length) {
+        // Take the latest list after a short pause, in case it arrives in steps.
+        if (!ids) setTimeout(() => finish(resolve, ids), 400);
+        ids = data.info.playlist;
+      } else if (data.event === 'onError' && !ids) {
+        finish(reject, new Error('YouTube would not open this playlist. It may be private, deleted or mistyped.'));
+      }
+    };
+    addEventListener('message', onMessage);
+    frame.title = 'YouTube player';
+    frame.width = frame.height = 200;
+    frame.referrerPolicy = 'strict-origin-when-cross-origin'; // the player refuses to load without a referrer
+    frame.src = `${YT}/embed/videoseries?${new URLSearchParams({ list: listId, enablejsapi: 1, origin: location.origin })}`;
+    $('player').replaceChildren(frame);
+  });
+}
+
+// Optional source with no 200-video limit: the official Data API with the visitor's key.
+async function videosFromApi(listId, key) {
+  const videos = [];
+  let pageToken = '';
+  do {
+    const params = new URLSearchParams({ part: 'snippet', maxResults: 50, playlistId: listId, ...(pageToken && { pageToken }) });
+    const res = await fetch(`${API}?${params}`, { headers: { 'X-Goog-Api-Key': key } });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error?.message?.replace(/<[^>]*>/g, '') || `HTTP ${res.status}`);
+    for (const { snippet } of body.items) videos.push({ id: snippet.resourceId.videoId, title: snippet.title });
+    setStatus(`Loaded ${videos.length} videos…`);
+    pageToken = body.nextPageToken || '';
+  } while (pageToken);
+  return videos;
+}
+
+// Titles come from YouTube's public oEmbed endpoint, one request per video. To stay
+// welcome: few at a time, cached, and all workers back off together when throttled.
+async function fillTitles(videos, onTitle) {
+  let cache = {};
+  try { cache = JSON.parse(store.get('ytpe.titles')) || {}; } catch { /* start fresh */ }
+  const queue = videos.filter(video => {
+    if (!Object.hasOwn(cache, video.id)) return true;
+    onTitle(video, cache[video.id]);
+    return false;
+  });
+  let resumeAt = 0, strikes = 0, missing = 0;
+
+  async function worker() {
+    for (let video; (video = queue.shift());) {
+      while (Date.now() < resumeAt) await sleep(resumeAt - Date.now());
+      if (strikes >= 5) { missing++; continue; } // still throttled: stop asking
+      const started = Date.now();
+      const res = await fetch(`${YT}/oembed?${new URLSearchParams({ format: 'json', url: watchUrl(video.id) })}`).catch(() => null);
+      if (res?.ok) {
+        const title = (await res.json().catch(() => ({}))).title;
+        strikes = 0;
+        if (title) { cache[video.id] = title; onTitle(video, title); } else missing++;
+      } else if (!res || res.status === 429 || res.status >= 500) {
+        queue.push(video);
+        if (started >= resumeAt) { // count a burst of parallel failures once
+          resumeAt = Date.now() + 1000 * 2 ** strikes + Math.random() * 500;
+          strikes++;
+        }
+      } else {
+        missing++; // private, deleted or not embeddable
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker));
+  store.set('ytpe.titles', JSON.stringify(Object.fromEntries(Object.entries(cache).slice(-5000))));
+  return { missing, throttled: strikes >= 5 };
+}
+
+function render(videos) {
+  links = videos.map(video => watchUrl(video.id));
+  $('count').textContent = `${videos.length} video${videos.length === 1 ? '' : 's'}`;
+  $('list').replaceChildren(...videos.map(video => {
+    const item = document.createElement('li');
+    video.link = document.createElement('a');
+    video.link.href = watchUrl(video.id);
+    video.link.target = '_blank';
+    video.link.rel = 'noopener';
+    video.link.textContent = video.title || watchUrl(video.id);
+    item.append(video.link);
+    return item;
+  }));
+  $('results').hidden = false;
+}
+
+function setStatus(text) { $('status').textContent = text; }
+
+async function extract(listId, key) {
+  const notes = [];
+  if (key) {
+    try {
+      const videos = await videosFromApi(listId, key);
+      render(videos);
+      return setStatus('');
+    } catch (error) {
+      notes.push(`The API key did not work (${error.message}), so this used the player instead.`);
+    }
+  }
+  const videos = (await idsFromPlayer(listId)).map(id => ({ id }));
+  render(videos); // links are usable now; titles follow
+  if (videos.length >= PLAYER_LIMIT) notes.push(`Only the first ${PLAYER_LIMIT} videos can be listed without an API key.`);
+  setStatus(['Loading titles…', ...notes].join(' '));
+  const { missing, throttled } = await fillTitles(videos, (video, title) => { video.link.textContent = title; });
+  if (throttled) notes.push(`YouTube is limiting title lookups; ${missing} missing. The links are complete. Extract again later to fill in the rest.`);
+  else if (missing) notes.push(`${missing} title${missing === 1 ? ' is' : 's are'} unavailable (private, deleted or not embeddable).`);
+  setStatus(notes.join(' '));
+}
+
+$('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const listId = parsePlaylistId($('playlist').value);
+  if (!listId) return setStatus('That does not look like a playlist link. It should contain “list=”.');
+  if (location.protocol === 'file:' && !$('key').value.trim()) return setStatus('YouTube’s player does not work from a file on disk. Open this page from a web address, or add an API key.');
+  const key = $('key').value.trim();
+  store.set('ytpe.key', $('remember').checked ? key : '');
+  $('submit').disabled = true;
+  $('results').hidden = true;
+  setStatus('Loading playlist…');
+  try {
+    await extract(listId, key);
+  } catch (error) {
+    setStatus(error.message);
+  } finally {
+    $('submit').disabled = false;
+  }
+});
+
+$('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(links.join('\n'));
+    $('copy').textContent = 'Copied';
+  } catch {
+    $('copy').textContent = 'Copy blocked by the browser';
+  }
+  setTimeout(() => { $('copy').textContent = 'Copy all links'; }, 2000);
+});
+
+$('key').value = store.get('ytpe.key');
+$('remember').checked = Boolean($('key').value);
+</script>
+</body>
+</html>
