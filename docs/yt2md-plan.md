@@ -13,7 +13,9 @@ It runs on the user's own computer, because YouTube blocks most cloud servers.
 |---|---|
 | `yt2md` | The command-line tool: Windows, macOS and Linux |
 | Installer | One line to paste per system. No admin rights |
-| Skill | A short `SKILL.md` so an AI agent on the same computer can run the tool from a link. It only calls `yt2md`; it has no logic of its own |
+| README | The complete manual. A person can start from it, and any AI can use every feature and understand the inner workings from it alone |
+
+Not built here: a skill for AI assistants. The README's reference holds what one would need.
 
 It lives in this repository under `cli/`. The website stays as it is.
 
@@ -27,10 +29,13 @@ Commands:
 | `yt2md resume` | Continues the last unfinished run |
 | `yt2md update` | Updates yt2md, yt-dlp and the rest |
 | `yt2md uninstall` | Removes the tool and shortcut. Never the user's `.md` files |
+| `yt2md status` | Lists runs and how far each got |
 | `yt2md rebuild <folder>` | Writes the `.md` files again from saved data, without contacting YouTube |
 
-Options: `--out`, `--comments N` (0 turns them off), `--lang`, `--limit N`,
-`--yes` (no questions), `--json` (for the skill), `--verbose`.
+Options: `--out`, `--comments N` (0 turns them off), `--lang`, `--limit N`, `--all`,
+`--video`, `--playlist`, `--dry-run`, `--yes` (no questions), `--json` (for scripts and
+AIs), `--plain`, `--verbose`. The README draft defines each one, and is the reference the
+code is built and tested against.
 
 ## 2. Computer check and installation
 
@@ -239,7 +244,7 @@ Finished lines scroll above; the bar stays at the bottom.
 - Asks only two things: the link and the folder. Enter accepts Downloads.
 - Every status has a symbol and a word, never colour alone.
 - Time left includes the pauses and is worked out from recent videos.
-- Without a real terminal (the skill, a log file) it prints plain lines.
+- Without a real terminal (a script, an AI, a log file) it prints plain lines.
 - Errors say what happened, then what to do. Technical detail goes to the log.
 - Ctrl+C finishes the current video and saves. Twice stops at once.
 
@@ -336,7 +341,7 @@ on a clean machine, then a second time over itself, then uninstall. YouTube is n
 | 4 | `doctor`, installers, shortcut, `update`, `uninstall` |
 | 5 | Layout test, then settle the layout |
 | 6 | Preview release with the new README, listing anything not confirmed with real YouTube |
-| 7 | The skill |
+| 7 | README check: an AI given only the README must complete a list of tasks with the tool, and answer questions about how it works. Every command, option, exit code and JSON field in the README is compared with the code by a test |
 
 ## 11. Limits
 

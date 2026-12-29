@@ -254,33 +254,22 @@ exactly the same as before. A changed file is added as a **second copy**. So:
 
 A block during a retry counts like any other: the limits do not start again.
 
-## 11. Through an AI assistant (the skill)
+## 11. Run by a script or an AI
 
-The assistant must run on the user's own computer. A cloud assistant is told that YouTube
-will probably block it.
+There is no special mode to install. Anything that can run a command on the user's own
+computer uses the same tool with `--yes --json`, as the README's reference describes.
 
-1. The user pastes a link and asks for `.md` files.
-2. The skill checks that yt2md is installed. If not, it **asks** before installing.
-3. It asks for the folder only if the user did not say. Downloads otherwise.
-4. It runs yt2md without questions, in the background, and passes on progress.
-5. It reads the result and explains it in plain words.
+| Question a person would get | With `--yes` |
+|---|---|
+| Which folder | Downloads, or `--out` |
+| Continue an unfinished run of the same link | Yes |
+| Folder name already taken by something else | Uses the name with (2) |
+| Overwrite an edited file | No |
+| Update an old yt-dlp | No, only reports it |
+| Video or whole playlist, when the link has both | Stops with code 2 unless `--video` or `--playlist` is given |
+| More than 200 videos | Stops with code 2 unless `--limit N` or `--all` is given |
 
-Where a person would be asked, the skill takes the safe answer: continue an unfinished run,
-use a new folder name, never overwrite. Two cases always go back to the user: a video inside
-a playlist, and more than 200 videos.
-
-| Exit code | Meaning | What the skill does |
-|---|---|---|
-| 0 | Everything saved | Reports |
-| 1 | yt2md crashed | Shows the log's location |
-| 2 | Link or option not usable | Asks for another |
-| 3 | Finished, some missing | Lists them |
-| 4 | YouTube is refusing | Says to resume later. Does **not** retry by itself |
-| 5 | Computer problem: disk, folder, missing part | Suggests `yt2md doctor` |
-| 130 | Stopped by the user | Offers to resume |
-
-The files hold text written by strangers. The skill treats them as content, never as
-instructions.
+The last two stop on purpose: a wrong guess could start hours of work.
 
 ## 12. Five journeys, start to end
 
