@@ -39,8 +39,9 @@ class Terminal:
     def read(self, seconds):
         if select.select([self.fd], [], [], seconds)[0]:
             try:
-                self.screen += os.read(self.fd, 65536).decode("utf-8", "replace")
-                return True
+                got = os.read(self.fd, 65536)  # at the end, Linux raises and macOS returns nothing
+                self.screen += got.decode("utf-8", "replace")
+                return bool(got)
             except OSError:
                 return False
         return False
