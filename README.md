@@ -1,7 +1,7 @@
 # youtubePlaylistExtractor
 
 Paste a YouTube playlist link, get every video's title and link in playlist
-order, and copy all the links at once. It is one static file, `index.html`: no
+order, and copy the links all at once or in sets of 20. It is one static file, `index.html`: no
 backend, no build step, no external scripts, no analytics.
 
 ## How it works
@@ -19,6 +19,17 @@ delays. The
 links appear first and do not depend on the titles.
 
 Videos you open are marked in the list. That record stays in your browser.
+
+## Copying
+
+- **All at once** copies every link in one click.
+- **In sets of 20** gives each set its own block. Black blocks are still to copy,
+  grey ones with a tick are copied, and the red outline marks the next one. The
+  last set holds whatever is left. Sets can be copied in any order, and again.
+
+Copied sets are remembered in your browser for the last 20 playlists, so a reload
+keeps your place. If a set gains a new video, it is offered again. Playlists of 20
+videos or fewer only show the first option.
 
 Private playlists are not supported. The keyless mode relies on the messages
 YouTube's player exchanges with its own IFrame API script. YouTube does not
@@ -68,6 +79,13 @@ npm run lint && npm test
 ```
 
 `index.html` is the whole app. `preview.png` is only used for link previews.
+
+## Planned
+
+A [SurfSense](https://github.com/MODSetter/SurfSense) plugin with the same
+features. SurfSense takes custom plugins as the address of an MCP server speaking
+Streamable HTTP. A server has no browser to run YouTube's player in, so it needs
+the Data API or another source for the video list.
 
 ## License
 

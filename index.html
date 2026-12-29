@@ -19,7 +19,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23171717'/%3E%3Cpath d='M7 10h18M7 22h12' stroke='%23fafafa' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M7 16h11' stroke='%23ff6f5b' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <title>YouTube Playlist Link Extractor</title>
 <style>
-/* Neutral greys everywhere; the red is kept for the playhead, opened videos and errors. */
+/* Neutral greys everywhere; the red is kept for the playhead, the next set to copy, opened videos and errors. */
 :root {
   color-scheme: light dark;
   --bg: #fafafa;
@@ -47,7 +47,6 @@
   }
 }
 * { box-sizing: border-box; }
-html { scroll-padding-top: 80px; } /* keep focused rows clear of the sticky bar */
 body { margin: 0; background: var(--bg); color: var(--ink); font: 400 .9375rem/1.25rem system-ui, sans-serif; }
 main { max-width: 768px; margin: 0 auto; padding: 64px 24px; }
 h1 { margin: 0 0 8px; font-size: 1.75rem; line-height: 2rem; font-weight: 500; }
@@ -67,7 +66,7 @@ button { height: 48px; padding: 0 20px; font: inherit; font-weight: 500; color: 
 button:active { transform: scale(.98); }
 /* One main action at a time: Extract first, then Copy once there is a list. */
 main:has(#copy:enabled) [type="submit"], #copy:disabled { color: var(--ink); background: var(--raised); border-color: var(--line); }
-#copy:disabled { color: var(--muted); cursor: default; transform: none; }
+#copy:disabled { color: var(--muted); border-color: transparent; cursor: default; transform: none; }
 button.link { height: auto; padding: 0; color: inherit; background: none; border: 0; border-radius: 4px; text-decoration: underline; text-underline-offset: 2px; }
 
 form label { color: var(--second); }
@@ -76,11 +75,30 @@ details { margin-top: 4px; color: var(--second); }
 summary { width: fit-content; padding: 12px 0; font-size: .875rem; cursor: pointer; border-radius: 4px; }
 details input[type="password"] { margin: 8px 0 0; }
 details > div { padding: 4px 0 8px; }
-#status { min-height: 1.25rem; margin: 0 0 8px; color: var(--second); }
+#status { min-height: 1.25rem; margin: 0 0 20px; color: var(--second); }
 #status.error { color: var(--accent); }
 
-.bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; background: var(--bg); }
-#copy { height: 40px; min-width: 144px; }
+/* Two equal ways to copy: one block for everything, or the same area cut into sets.
+   Solid means still to copy, grey means done or not in use. */
+.ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 24px; }
+.way { display: flex; flex-direction: column; gap: 8px; }
+.way[hidden] { display: none; }
+.way p { display: flex; justify-content: space-between; gap: 12px; min-height: 1.25rem; margin: 0; font-size: .875rem; color: var(--second); }
+.block { display: flex; flex-direction: column; justify-content: space-between; height: auto; min-height: 64px; padding: 8px 12px; text-align: left; font-variant-numeric: tabular-nums; }
+.block.quiet { border-radius: 10px; color: var(--second); background: var(--raised); }
+#copy { flex: 1; min-height: 136px; padding: 16px; }
+#total { min-height: 2rem; font-size: 1.75rem; line-height: 2rem; }
+#sets { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: 8px; min-height: 136px; }
+#sets .next { outline: 2px solid var(--accent); outline-offset: 2px; }
+#sets .next:focus-visible { outline-color: var(--ink); }
+.state { display: flex; align-items: center; gap: 8px; font-size: .8125rem; font-weight: 400; }
+.copied .state::before, li.copied::before { content: ""; flex: none; width: 5px; height: 10px; margin: -3px 2px 0 3px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+/* 20 videos or fewer need no sets; very long playlists give the sets the full width. */
+.ways.single, .ways.many { grid-template-columns: minmax(0, 1fr); }
+.ways.single #copy, .ways.many #copy { flex-direction: row; align-items: center; min-height: 64px; }
+.ways.many #sets { grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); }
+
+.bar { position: relative; display: flex; align-items: center; min-height: 64px; margin-top: 8px; }
 /* The playhead: fills like a video's progress bar while titles arrive. */
 progress { appearance: none; position: absolute; inset: auto 0 0; width: 100%; height: 2px; border: 0; background: var(--line); color: var(--accent); }
 progress::-webkit-progress-bar { background: none; }
@@ -92,7 +110,7 @@ progress:indeterminate::-moz-progress-bar { background: none; }
 @keyframes seek { from { background-position-x: -32%; } to { background-position-x: 132%; } }
 
 ol { margin: 0; padding: 0; list-style: none; counter-reset: n; }
-li { counter-increment: n; border-bottom: 1px solid var(--line); }
+li { position: relative; counter-increment: n; border-bottom: 1px solid var(--line); }
 li a, .blank { position: relative; display: flex; gap: 12px; padding: 12px; }
 li a { text-decoration: none; overflow-wrap: anywhere; transition: background-color var(--ease); }
 li a::before, .blank::before { content: counter(n); flex: none; min-width: max(28px, calc(var(--digits, 1) * 1ch)); text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -101,6 +119,10 @@ li a:focus-visible { outline-offset: -2px; }
 /* Opened videos get a short piece of playhead under their number. */
 li a.opened { color: var(--second); }
 li a.opened::after { content: ""; position: absolute; left: 20px; top: calc(14px + 1.25rem); width: 20px; height: 2px; background: var(--accent); }
+li.copied a { padding-right: 96px; }
+li.copied::before, li.copied::after { position: absolute; z-index: 1; top: 12px; right: 12px; font-size: .8125rem; color: var(--muted); pointer-events: none; }
+li.copied::before { top: 15px; right: calc(20px + 2.75rem); margin: 0; }
+li.copied::after { content: "Copied"; }
 .blank::after { content: ""; width: 48%; height: 8px; margin: 6px 0; border-radius: 4px; background: var(--raised); }
 .blank:nth-child(3n+2)::after { width: 64%; }
 .blank:nth-child(4n+3)::after { width: 36%; }
@@ -110,6 +132,7 @@ footer a, noscript { color: var(--second); }
 
 @media (hover: hover) {
   button:enabled:hover { background: var(--second); }
+  .block.quiet:enabled:hover { color: var(--ink); background: var(--line); }
   main:has(#copy:enabled) [type="submit"]:hover { background: var(--card); }
   button.link:hover { color: var(--ink); background: none; }
   li a:hover { background: var(--raised); }
@@ -142,9 +165,20 @@ footer a, noscript { color: var(--second); }
   <noscript><p>This page needs JavaScript to read playlists. Turn it on and reload.</p></noscript>
   <p id="status" role="status"></p>
   <section aria-labelledby="count">
+    <div id="ways" class="ways">
+      <div class="way">
+        <h2>All at once</h2>
+        <button id="copy" class="block" type="button" disabled><span id="total"></span><span id="copy-label" aria-live="polite">Copy all links</span></button>
+        <p>One click, one paste</p>
+      </div>
+      <div id="by-set" class="way">
+        <h2 id="sets-title">In sets of 20</h2>
+        <div id="sets" role="group" aria-labelledby="sets-title"></div>
+        <p><span id="sets-status" role="status"></span><button id="restart" class="link" type="button" hidden>Start over</button></p>
+      </div>
+    </div>
     <div class="bar">
       <h2 id="count" aria-live="polite">Videos</h2>
-      <button id="copy" type="button" aria-live="polite" disabled>Copy all links</button>
       <progress id="progress" value="0" aria-label="Titles loaded"></progress>
     </div>
     <ol id="list"></ol>
@@ -156,11 +190,13 @@ footer a, noscript { color: var(--second); }
 <script>
 const YT = 'https://www.youtube.com';
 const API = 'https://youtube.googleapis.com/youtube/v3/playlistItems';
+const SET_SIZE = 20;
 const PLAYER_LIMIT = 200; // YouTube's player never exposes more than this
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const watchUrl = id => `${YT}/watch?v=${id}`;
 let links = [];
+let playlist = { id: '', sets: [] }; // the list on screen, cut into sets
 let current; // AbortController of the running extraction
 
 // Storage can be blocked; everything still works without it.
@@ -307,9 +343,89 @@ async function fillTitles(videos, signal, onTitle) {
   return { missing, throttled: strikes >= 5 };
 }
 
-function render(videos) {
+function splitIntoSets(items, size = SET_SIZE) {
+  return Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
+}
+
+const count = (n, noun) => `${n.toLocaleString('en')} ${noun}${n === 1 ? '' : 's'}`;
+
+// Copied videos are remembered per playlist, by video, so a set only counts as copied
+// while every video in it was: one that gained a video since then is offered again.
+function savedCopies() {
+  try { return new Map(JSON.parse(store.get('ytpe.copied'))); } catch { return new Map(); }
+}
+function saveCopies(listId, copied) {
+  const saved = savedCopies();
+  saved.delete(listId);
+  if (copied.size) saved.set(listId, [...copied].join(' '));
+  store.set('ytpe.copied', JSON.stringify([...saved].slice(-20)));
+}
+
+function renderSets(listId, videos) {
+  const sets = splitIntoSets(videos).map((group, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'block';
+    const first = i * SET_SIZE + 1, last = first + group.length - 1;
+    const range = [...new Set([first, last])].map(n => n.toLocaleString('en')).join('–');
+    const state = Object.assign(document.createElement('span'), { className: 'state' });
+    button.append(range, state);
+    const set = { group, range, button, state };
+    button.addEventListener('click', () => copySet(set));
+    return set;
+  });
+  playlist = { id: listId, sets, copied: new Set(String(savedCopies().get(listId) || '').split(' ').filter(Boolean)) };
+  $('by-set').hidden = sets.length < 2;
+  $('ways').className = `ways${sets.length < 2 ? ' single' : sets.length > 12 ? ' many' : ''}`;
+  $('sets').replaceChildren(...sets.map(set => set.button));
+  showCopied();
+}
+
+function showCopied(problem = '') {
+  const { sets, copied } = playlist;
+  const isDone = set => set.group.every(video => copied.has(video.id));
+  const left = sets.filter(set => !isDone(set));
+  for (const set of sets) {
+    const done = !left.includes(set), next = set === left[0];
+    set.button.classList.toggle('quiet', done);
+    set.button.classList.toggle('copied', done);
+    set.button.classList.toggle('next', next);
+    set.state.textContent = done ? 'Copied' : next ? 'Copy next' : count(set.group.length, 'link');
+    set.button.setAttribute('aria-label', `${set.range}, ${done ? 'copied, copy again' : `copy ${count(set.group.length, 'link')}${next ? ', next' : ''}`}`);
+    for (const video of set.group) video.link.parentNode.classList.toggle('copied', done && sets.length > 1);
+  }
+  const started = left.length < sets.length;
+  const toGo = left.reduce((sum, set) => sum + set.group.length, 0);
+  $('copy').classList.toggle('quiet', started && sets.length > 1);
+  $('restart').hidden = !started;
+  $('sets-status').textContent = problem || (!started ? 'Click a set to copy it'
+    : left.length ? `${sets.length - left.length} of ${sets.length} copied, ${count(toGo, 'link')} to go`
+    : `All ${count(links.length, 'link')} copied`);
+}
+
+async function copySet(set) {
+  const { id, copied } = playlist;
+  try {
+    await navigator.clipboard.writeText(set.group.map(video => watchUrl(video.id)).join('\n'));
+  } catch {
+    return showCopied('Copy was blocked, try again');
+  }
+  for (const video of set.group) copied.add(video.id);
+  saveCopies(id, copied);
+  showCopied();
+}
+
+$('restart').addEventListener('click', () => {
+  playlist.copied.clear();
+  saveCopies(playlist.id, playlist.copied);
+  showCopied();
+  playlist.sets[0].button.focus(); // this button is hidden now
+});
+
+function render(listId, videos) {
   links = videos.map(video => watchUrl(video.id));
-  $('count').textContent = `${videos.length.toLocaleString('en')} video${videos.length === 1 ? '' : 's'}`;
+  $('count').textContent = count(videos.length, 'video');
+  $('total').textContent = videos.length.toLocaleString('en');
   $('list').style.setProperty('--digits', String(videos.length).length);
   $('progress').value = 0;
   $('list').replaceChildren(...videos.map(video => {
@@ -324,6 +440,7 @@ function render(videos) {
     item.append(video.link);
     return item;
   }));
+  renderSets(listId, videos);
   $('copy').disabled = false;
 }
 
@@ -331,6 +448,12 @@ function render(videos) {
 function renderBlank(heading, busy = false) {
   $('count').textContent = heading;
   $('copy').disabled = true;
+  $('total').textContent = '';
+  $('ways').className = 'ways';
+  $('by-set').hidden = false;
+  $('restart').hidden = true;
+  $('sets-status').textContent = '';
+  $('sets').replaceChildren(...Array.from({ length: 6 }, () => Object.assign(document.createElement('div'), { className: 'block quiet' })));
   $('list').style.removeProperty('--digits');
   if (busy) $('progress').removeAttribute('value');
   else $('progress').value = 0;
@@ -352,7 +475,7 @@ async function extract(listId, key, signal) {
   if (key) {
     try {
       const videos = await videosFromApi(listId, key, signal);
-      render(videos);
+      render(listId, videos);
       return setStatus('');
     } catch (error) {
       signal.throwIfAborted();
@@ -362,7 +485,7 @@ async function extract(listId, key, signal) {
   const slow = setTimeout(() => setStatus('YouTube is taking longer than usual.'), 4000);
   const ids = await idsFromPlayer(listId, signal).finally(() => clearTimeout(slow));
   const videos = ids.map(id => ({ id }));
-  render(videos); // links are usable now; titles follow
+  render(listId, videos); // links are usable now; titles follow
   const capped = videos.length >= PLAYER_LIMIT;
   if (capped) notes.push(`These are the first ${PLAYER_LIMIT} videos. If the playlist is longer, you need an API key for the rest.`);
   const showNotes = () => {
@@ -450,11 +573,11 @@ $('list').addEventListener('auxclick', markOpened);
 $('copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(links.join('\n'));
-    $('copy').textContent = `Copied ${links.length}`;
+    $('copy-label').textContent = `Copied ${count(links.length, 'link')}`;
   } catch {
-    $('copy').textContent = 'Copy was blocked';
+    $('copy-label').textContent = 'Copy was blocked';
   }
-  setTimeout(() => { $('copy').textContent = 'Copy all links'; }, 2000);
+  setTimeout(() => { $('copy-label').textContent = 'Copy all links'; }, 2000);
 });
 
 $('key').value = store.get('ytpe.key');

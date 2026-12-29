@@ -86,6 +86,82 @@ test('lists videos in order and copies the links', async t => {
   assert.deepEqual(page.problems, []);
 });
 
+const PL87 = { player: () => [{ info: { playlist: ids(87) } }] };
+const sets = page => page.$$eval('#sets button', buttons => buttons.map(button => button.innerText.replace(/\s+/g, ' ').trim()));
+const setsStatus = page => page.textContent('#sets-status');
+const urls = (from, to) => ids(to).slice(from - 1).map(v => `https://www.youtube.com/watch?v=${v}`).join('\n');
+
+test('copies in sets of 20 until none are left', async t => {
+  const page = await open(t, PL87);
+  await submit(page, PL);
+  await settled(page);
+  assert.deepEqual(await sets(page), ['1–20 Copy next', '21–40 20 links', '41–60 20 links', '61–80 20 links', '81–87 7 links']);
+  const steps = [[1, 20, '1 of 5 copied, 67 links to go'], [21, 40, '2 of 5 copied, 47 links to go'], [41, 60, '3 of 5 copied, 27 links to go'], [61, 80, '4 of 5 copied, 7 links to go'], [81, 87, 'All 87 links copied']];
+  for (const [from, to, message] of steps) {
+    await page.click('#sets .next');
+    await page.waitForFunction(text => document.querySelector('#sets-status').textContent === text, message);
+    assert.equal(await page.evaluate(() => window.copied), urls(from, to));
+    assert.equal(await page.locator('#list li.copied').count(), to);
+  }
+  assert.equal(await page.locator('#sets .next').count(), 0);
+  await page.click('#restart');
+  assert.equal((await sets(page))[0], '1–20 Copy next');
+  assert.equal(await page.locator('#list li.copied').count(), 0);
+  assert.deepEqual(page.problems, []);
+});
+
+test('sets can be copied in any order, and the first one left is next', async t => {
+  const page = await open(t, PL87);
+  await submit(page, PL);
+  await settled(page);
+  await page.click('#sets button:nth-child(5)');
+  await page.click('#sets button:nth-child(1)');
+  await page.waitForFunction(() => document.querySelectorAll('#sets .copied').length === 2);
+  assert.deepEqual(await sets(page), ['1–20 Copied', '21–40 Copy next', '41–60 20 links', '61–80 20 links', '81–87 Copied']);
+  assert.equal(await setsStatus(page), '2 of 5 copied, 60 links to go');
+});
+
+test('remembers copied sets per playlist, and offers a set again once it changes', async t => {
+  let size = 87;
+  const page = await open(t, { player: list => [{ info: { playlist: list.endsWith('B') ? ids(30) : ids(size) } }] });
+  await submit(page, PL);
+  await settled(page);
+  await page.click('#sets button:nth-child(1)');
+  await page.click('#sets button:nth-child(5)');
+  await page.waitForFunction(() => document.querySelectorAll('#sets .copied').length === 2);
+  size = 90;
+  await page.reload();
+  await settled(page);
+  assert.deepEqual(await sets(page), ['1–20 Copied', '21–40 Copy next', '41–60 20 links', '61–80 20 links', '81–90 10 links']);
+  await submit(page, `${PL}B`);
+  await page.waitForFunction(() => document.querySelector('#count').textContent === '30 videos');
+  assert.deepEqual(await sets(page), ['1–20 Copy next', '21–30 10 links']);
+});
+
+test('a blocked copy does not mark the set', async t => {
+  const page = await open(t, PL87);
+  await submit(page, PL);
+  await settled(page);
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+  await page.click('#sets .next');
+  await page.waitForFunction(() => /blocked/.test(document.querySelector('#sets-status').textContent));
+  assert.equal(await page.locator('#sets .copied').count(), 0);
+  assert.equal((await sets(page))[0], '1–20 Copy next');
+});
+
+test('offers sets only when there is more than one', async t => {
+  let size = 20;
+  const page = await open(t, { player: () => [{ info: { playlist: ids(size) } }] });
+  await submit(page, PL);
+  await settled(page);
+  assert.equal(await page.isVisible('#by-set'), false);
+  assert.equal(await page.isEnabled('#copy'), true);
+  size = 21;
+  await submit(page, PL);
+  await page.waitForFunction(() => document.querySelector('#count').textContent === '21 videos');
+  assert.deepEqual(await sets(page), ['1–20 Copy next', '21 1 link']);
+});
+
 test('accepts every way a playlist gets shared, and rejects the rest', async t => {
   const page = await open(t);
   for (const link of ['PLtest0000000', 'https://youtu.be/abc?list=PLtest0000000', 'https://m.youtube.com/watch?v=abc&list=PLtest0000000&index=4', 'youtube.com/watch?v=abc&amp;list=PLtest0000000', '  look: https://music.youtube.com/playlist?list=PLtest0000000  ']) {
@@ -209,7 +285,7 @@ test('says so when offline', async t => {
 
 test('survives damaged saved data', async t => {
   const page = await open(t);
-  await page.evaluate(() => { localStorage.setItem('ytpe.titles', '{"since":'); localStorage.setItem('ytpe.opened', '\u0000'); });
+  await page.evaluate(() => { localStorage.setItem('ytpe.titles', '{"since":'); localStorage.setItem('ytpe.opened', '\u0000'); localStorage.setItem('ytpe.copied', '[1]'); });
   await page.reload();
   await submit(page, PL);
   await settled(page);
@@ -218,7 +294,7 @@ test('survives damaged saved data', async t => {
 });
 
 test('fits a small phone without sideways scrolling', async t => {
-  const page = await open(t);
+  const page = await open(t, PL87);
   await page.setViewportSize({ width: 320, height: 640 });
   await submit(page, PL);
   await settled(page);
