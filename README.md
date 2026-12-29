@@ -17,6 +17,8 @@ shared server for YouTube to block. To avoid being throttled, titles are fetched
 four at a time, cached in the browser, and retried with increasing delays. The
 links appear first and do not depend on the titles.
 
+Videos you open are marked in the list. That record stays in your browser.
+
 Private playlists are not supported. The keyless mode relies on the messages
 YouTube's player exchanges with its own IFrame API script. YouTube does not
 document that format and could change it.
