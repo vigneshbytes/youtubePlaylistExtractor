@@ -115,6 +115,8 @@ which terminals treat as commands. Links pasted when yt2md asks need no quotes.
 **To stop,** press **Ctrl + C** once: it finishes the current video and saves its place.
 
 **Playlist got new videos?** Run it again with the same link. Only the new ones are fetched.
+Then upload the folder to SurfSense again: it skips files it already has. Delete the old
+"Playlist overview" there first, because that one file changes.
 
 ## 4. If something goes wrong
 
@@ -122,6 +124,7 @@ Run `yt2md doctor` first. It fixes most problems.
 
 | You see | Do this |
 |---|---|
+| `curl` or `irm` errors straight after pasting | Check you used the line for your system: Windows, or Mac and Linux |
 | `yt2md` is not recognized / command not found | Close the terminal and open a new one, or use the desktop shortcut |
 | YouTube is asking us to slow down | Wait until the time shown, then `yt2md resume` |
 | Many videos fail at once | `yt2md update`. YouTube changed something and yt-dlp has a fix |

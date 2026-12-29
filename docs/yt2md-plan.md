@@ -1,6 +1,7 @@
 # yt2md: plan
 
-Status: **plan only, nothing built.** Waiting for approval.
+Status: **plan only, nothing built.** Waiting for approval. Every path through the tool
+is in [yt2md-journey.md](yt2md-journey.md).
 
 Give it a YouTube playlist or video link. It saves one clean `.md` file per video,
 plus an overview of the playlist, ready to upload to SurfSense or another RAG app.
@@ -148,7 +149,11 @@ uploading in parts. The files stay plain Markdown and work with other models too
    playlist's descriptions (course adverts, social links) move to the overview.
    Otherwise the same advert would compete with real answers in every search.
 7. **Empty sections are left out.** No "None" or "N/A".
-8. **Comments** are the top 20, without names, dropping links-only and very short
+8. **A file never changes once written.** SurfSense skips identical files but adds a
+   changed one as a second copy.
+9. **No line starts with `#` except real headings.** SurfSense cuts there, so hashtags
+   move to a "Hashtags:" line without the sign.
+10. **Comments** are the top 20, without names, dropping links-only and very short
    ones, under a heading saying they are viewers' opinions. They can be wrong, and
    can contain text aimed at tricking an AI.
 
@@ -157,7 +162,7 @@ uploading in parts. The files stay plain Markdown and work with other models too
 ```markdown
 # W1_L0: Introduction to the course basics
 
-Lecture 1 of 87 in the playlist "Mathematics for Data Science 1" by IIT Madras.
+Video 1 in the playlist "Mathematics for Data Science 1" by IIT Madras.
 
 ## Why data science needs mathematics
 
@@ -244,7 +249,8 @@ Finished lines scroll above; the bar stays at the bottom.
 - Files are written under a temporary name, then renamed, so none is half-written.
 - Running a playlist again fetches only new and failed videos.
 - If the internet drops, it waits and continues.
-- One run per playlist at a time.
+- One run at a time, whatever the playlist.
+- The computer is kept awake while it works.
 - A file the user edited is never overwritten without asking.
 
 ## 7. Edge cases
@@ -258,7 +264,7 @@ Finished lines scroll above; the bar stays at the bottom.
 | YouTube Mix (endless) | Refused with an explanation |
 | Watch Later, private playlists | Need a sign-in, so not supported |
 | Same video twice | Fetched once, listed twice |
-| Playlist order changed | Files renumbered on the next run, not fetched again |
+| Playlist order changed | Only the overview changes. Files keep their first number |
 | Names Windows forbids, emoji, very long titles | Cleaned and shortened |
 | Hindi and other scripts | Kept as they are, UTF-8 |
 | Comments off | Section left out |
