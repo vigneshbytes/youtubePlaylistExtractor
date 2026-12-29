@@ -1,0 +1,280 @@
+# yt2md: plan
+
+Status: **plan only, nothing built.** Waiting for approval.
+
+Give it a YouTube playlist or video link. It saves one clean `.md` file per video,
+plus an overview of the playlist, ready to upload to SurfSense or another RAG app.
+It runs on the user's own computer, because YouTube blocks most cloud servers.
+
+## 1. What gets built
+
+| Part | What it is |
+|---|---|
+| `yt2md` | The command-line tool: Windows, macOS and Linux |
+| Installer | One line to paste per system. No admin rights |
+| Skill | A short `SKILL.md` so an AI agent on the same computer can run the tool from a link. It only calls `yt2md`; it has no logic of its own |
+
+It lives in this repository under `cli/`. The website stays as it is.
+
+Commands:
+
+| Command | Does |
+|---|---|
+| `yt2md` | Guided: asks for the link and the folder, then runs |
+| `yt2md <link>` | Same, without asking for the link |
+| `yt2md doctor` | Checks the computer and repairs what is missing |
+| `yt2md resume` | Continues the last unfinished run |
+| `yt2md rebuild <folder>` | Writes the `.md` files again from saved data, without contacting YouTube |
+
+Options: `--out`, `--comments N` (0 turns them off), `--lang`, `--limit N`,
+`--yes` (no questions), `--json` (for the skill), `--verbose`.
+
+## 2. Computer check and installation
+
+**Shown, never sent or logged elsewhere:** system name and version, processor type
+and core count, total memory, free disk space, Python version, and the versions of
+yt-dlp, youtube-transcript-api and Deno.
+**Never read:** user name, computer name, serial numbers, IP or MAC address.
+Paths are shown with `~` in place of the home folder.
+
+**No admin rights, by design.** Everything goes in a private folder in the user's
+home, managed by [uv](https://docs.astral.sh/uv/), which also supplies Python when
+there is none. A yt-dlp the user already has is reported and left alone, so
+nothing else on the computer can break.
+
+| Problem | What happens |
+|---|---|
+| Tool missing | Installs it, says what and where |
+| yt-dlp out of date | Offers the update; old versions stop working with YouTube |
+| Folder not writable | Names the folder, asks for another. Never raises its own rights |
+| No internet, proxy or certificate error | Says which one and what to try |
+| Disk nearly full | Stops before starting |
+| Blocked by antivirus or company policy | Says so; does not try to get around it |
+| Install interrupted | The next run finishes or repairs it |
+
+yt-dlp needs a JavaScript runtime for YouTube. Deno is published on PyPI for the
+common systems, so it installs the same way.
+
+## 3. Getting the data
+
+One video at a time, never in parallel.
+
+1. **List the playlist** with yt-dlp: name, channel, order.
+2. **Each video, yt-dlp first:** details, chapters, description, tags, top comments
+   and captions.
+3. **Fallback:** if the details arrived but the captions did not,
+   youtube-transcript-api tries once. It is **not** tried when YouTube is blocking
+   us: it uses the same internet address and would only make that worse.
+4. **Save the raw data** in the app's own folder, then write the `.md`.
+
+**Which captions:** the spoken language only. A person's captions before
+automatic ones, named tracks such as "English - IITM-OD" included. Never a
+translation, which is also what YouTube throttles first.
+
+### Pacing
+
+yt-dlp's plain defaults contain **no pauses**. Its authors ship a preset for this,
+`-t sleep`, and that is what "leave it to the pros" uses here:
+
+- 0.75 s between requests, 5 s before captions, 10 to 20 s between videos.
+- The last pause only runs inside yt-dlp when a video file is downloaded, which we
+  never do, so yt2md applies the same 10 to 20 s itself.
+- yt-dlp's wiki puts the guest limit near 300 videos an hour. This stays well under
+  it: roughly 100 to 150 an hour. About 40 minutes for 87 videos, 7 to 10 hours
+  for 1,000.
+
+yt-dlp also fetches **every** comment by default, which can be thousands of
+requests. yt2md caps it at the top 20, without replies.
+
+**When YouTube pushes back** (429, "confirm you're not a bot", "try again later"):
+wait 10 minutes and try once more; if it repeats, stop, save everything, and say
+when to run `yt2md resume`. No proxies, no cookies, no Google sign-in.
+
+## 4. The .md files
+
+### What SurfSense does with a file (read in its 2.4.0 code)
+
+| Fact | So the file should |
+|---|---|
+| Splits at headings, then blank lines, then lines, then sentences | Use real headings and blank lines |
+| A passage is at most 480 tokens, about 350 English words | Keep paragraphs to 80 to 180 words, so none is cut mid-thought |
+| Only the passage's own text is embedded, not the file's title | Name the topic in headings |
+| YAML at the top is not understood, only indexed as text | Have no YAML block |
+| Ranking is about 65% meaning, 35% exact words | Keep names and terms exactly as spoken |
+| The default embedder is English-only | Warn that questions should be in the transcript's language |
+
+### Corrections to the research supplied
+
+- It says SurfSense uses `pgvector` and caps results at 20 chunks per document.
+  2.4.0 uses SQLite with sqlite-vec, and 20 is the number of candidates each
+  search takes from the whole workspace.
+- The papers could not be opened from this session, so their percentages are
+  unverified. The plan relies on SurfSense's code and on our own test (section 8).
+- It recommends a timestamp every 45 to 60 seconds. **The decision here is none at
+  all.** The cost: an answer names the video and chapter, not the minute. Times
+  stay in the raw data, so `rebuild` could add them later.
+
+### Rules
+
+1. **Most useful first:** title, one context line, transcript, description,
+   comments, details.
+2. **No timestamps anywhere**, including those inside chapter lists in descriptions.
+3. **Chapters become headings** when the video has them. When it has none, there
+   are no invented ones: plain paragraphs only.
+4. **Paragraphs come from the speaker's pauses** and sentence ends. The times are
+   used for this, then dropped.
+5. **Cleaning:** rolling duplicate lines, `[Music]`, `[Applause]`, `>>`, HTML codes
+   and mid-sentence line breaks go. Words are never rewritten or summarised.
+6. **Repeated description text is stored once.** Lines found in most of the
+   playlist's descriptions (course adverts, social links) move to the overview.
+   Otherwise the same advert would compete with real answers in every search.
+7. **Empty sections are left out.** No "None" or "N/A".
+8. **Comments** are the top 20, without names, dropping links-only and very short
+   ones, under a heading saying they are viewers' opinions. They can be wrong, and
+   can contain text aimed at tricking an AI.
+
+### Example
+
+```markdown
+# W1_L0: Introduction to the course basics
+
+Lecture 1 of 87 in the playlist "Mathematics for Data Science 1" by IIT Madras.
+
+## Why data science needs mathematics
+
+So, welcome to the course on Mathematics for Data Science. This is the 1st course
+of two courses which are there in the foundational setting...
+
+## Description
+
+In this introductory lecture, the instructors outline the goals of the course...
+
+## Viewer comments (opinions, not checked)
+
+- The part about graphs as airline networks finally made it click for me.
+
+## Video details
+
+- Link: https://www.youtube.com/watch?v=F9BZ5JsnjYM
+- Uploaded: 2020-07-07
+- Length: 3 min 23 s
+- Captions: English, written by a person
+- Tags: ...
+```
+
+The heading and comment above are illustrations. That heading would appear only if
+the video had such a chapter.
+
+### Files
+
+```
+Downloads/
+  Mathematics for Data Science 1/
+    000 - Playlist overview.md
+    001 - W1_L0 Introduction to the course basics.md
+    002 - ...
+```
+
+The overview holds the ordered list with links, the shared description text, and
+the videos that could not be included, with the reason. Raw data, logs and
+progress stay in the app's own folder, so the whole folder can be uploaded.
+
+## 5. What it looks like
+
+Finished lines scroll above; the bar stays at the bottom.
+
+```
+  yt2md   Mathematics for Data Science 1   87 videos   about 40 min
+  Saving to ~/Downloads/Mathematics for Data Science 1
+
+  ✓ 001  W1_L0 Introduction to the course basics      person's captions
+  ✓ 002  W1_L1 Natural numbers                        automatic captions
+  ! 003  W1_L2 Rational numbers                       backup tool used
+  ✗ 004  Private video                                skipped
+
+  Now: 005 W1_L3 Real numbers, reading comments
+  ━━━━━━━━━╺━━━━━━━━━━━━━━━━━━━━━━  5%   4/87   elapsed 2:10   left 38:40
+  Ctrl+C to pause safely
+```
+
+```
+  Done in 41 min
+
+  Saved            84   of 87
+    person's       61
+    automatic      21
+    backup tool     2
+  Skipped           3   2 private, 1 without captions
+  Comments      1,512
+  Folder        ~/Downloads/Mathematics for Data Science 1
+
+  Next: in SurfSense, + > Upload folder...
+  Try the skipped ones again: yt2md resume
+```
+
+- Asks only two things: the link and the folder. Enter accepts Downloads.
+- Every status has a symbol and a word, never colour alone.
+- Time left includes the pauses and is worked out from recent videos.
+- Without a real terminal (the skill, a log file) it prints plain lines.
+- Errors say what happened, then what to do. Technical detail goes to the log.
+- Ctrl+C finishes the current video and saves. Twice stops at once.
+
+## 6. Reliability
+
+- Progress is saved after every video. A crash, shutdown or sleep loses at most one.
+- Files are written under a temporary name, then renamed, so none is half-written.
+- Running a playlist again fetches only new and failed videos.
+- If the internet drops, it waits and continues.
+- One run per playlist at a time.
+- A file the user edited is never overwritten without asking.
+
+## 7. Edge cases
+
+| Case | Behaviour |
+|---|---|
+| Link has both a video and a playlist | Asks which |
+| Private, deleted, members-only, age-restricted | Skipped, reason in the report |
+| No captions | Listed in the overview; no empty file |
+| Live now or not yet released | Skipped, picked up on a later run |
+| YouTube Mix (endless) | Refused with an explanation |
+| Watch Later, private playlists | Need a sign-in, so not supported |
+| Same video twice | Fetched once, listed twice |
+| Playlist order changed | Files renumbered on the next run, not fetched again |
+| Names Windows forbids, emoji, very long titles | Cleaned and shortened |
+| Hindi and other scripts | Kept as they are, UTF-8 |
+| Comments off | Section left out |
+| Channel, search or non-YouTube link | Clear message |
+| Hundreds of videos | Shows the expected time and asks first |
+
+## 8. How it will be tested
+
+1. **Without YouTube:** recorded answers for every case above, on Windows, macOS
+   and Linux through GitHub Actions.
+2. **Layout test:** cut sample files with SurfSense's own splitting rules and check
+   that no paragraph is broken. Then ask a fixed set of questions of three layouts
+   (as SurfSense saves it today, this plan, this plan with the video title repeated
+   in headings) and keep whichever finds the right passage most often.
+3. **On the user's computer:** 5 videos, then one full playlist. This cannot be
+   tested in the cloud, because YouTube blocks it there.
+
+## 9. Order of work
+
+| Step | Result |
+|---|---|
+| 1 | One video to `.md`, with the cleaning rules and their tests |
+| 2 | Playlists, pacing, resume, fallback |
+| 3 | Live screen and final report |
+| 4 | `doctor` and installers |
+| 5 | Layout test, then settle the layout |
+| 6 | User tries 5 videos, fixes, first release |
+| 7 | The skill |
+
+## 10. Limits
+
+- YouTube has no official way to do this. Its terms restrict automated access, and
+  a change on its side can break the tool until yt-dlp updates.
+- Automatic captions contain mistakes, mostly in names and formulas. Some have no
+  punctuation. Repairing that needs an AI model, so it is not in the first version.
+- What is shown on screen, such as slides and equations, is not captured.
+- For personal study. Transcripts and comments belong to the people who made them,
+  so the files should not be published.
