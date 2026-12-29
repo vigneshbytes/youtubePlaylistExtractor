@@ -24,6 +24,8 @@ Commands:
 | `yt2md <link>` | Same, without asking for the link |
 | `yt2md doctor` | Checks the computer and repairs what is missing |
 | `yt2md resume` | Continues the last unfinished run |
+| `yt2md update` | Updates yt2md, yt-dlp and the rest |
+| `yt2md uninstall` | Removes the tool and shortcut. Never the user's `.md` files |
 | `yt2md rebuild <folder>` | Writes the `.md` files again from saved data, without contacting YouTube |
 
 Options: `--out`, `--comments N` (0 turns them off), `--lang`, `--limit N`,
@@ -275,19 +277,59 @@ Finished lines scroll above; the bar stays at the bottom.
 3. **On the user's computer:** 5 videos, then one full playlist. This cannot be
    tested in the cloud, because YouTube blocks it there.
 
-## 9. Order of work
+## 9. Installing and the README
+
+The proposed README is in [readme-draft.md](readme-draft.md). It replaces the current
+one only when the commands in it work.
+
+**Two installers, at the root of the repository** so the website serves them at a short
+address: `install.ps1` for Windows, `install.sh` for macOS and Linux.
+
+| System | Started from | Line |
+|---|---|---|
+| Windows 10 and 11 | Command Prompt, Windows PowerShell 5.1, PowerShell 7, Windows Terminal | One line for all: it starts PowerShell itself |
+| macOS | zsh, bash, fish | `curl ... \| sh` |
+| Linux | bash, zsh, fish, dash | `curl ... \| sh`, or `wget` without curl |
+| Windows with WSL | the Linux terminal | The Linux line; files land in Linux's own Downloads |
+
+**What each one does, in order:** check the system and disk space, get uv, let uv supply
+Python, install yt2md with yt-dlp, youtube-transcript-api and Deno, add the command to
+the user's PATH, create the shortcut, run `yt2md doctor`, offer to start. Running it
+again repairs or updates.
+
+**Details that usually break such installers:**
+
+| Trap | Handling |
+|---|---|
+| The terminal does not know `yt2md` until reopened | The installer starts it directly, and says to open a new window next time |
+| With `curl \| sh` the keyboard is not connected to the script | Questions read from the terminal itself; with none, no questions are asked |
+| A download cut off half way runs half a script | The whole script is one function, called on its last line |
+| Links with `&` and `?` break when typed unquoted | The guided start never needs quotes; the README shows them everywhere else |
+| Old Windows PowerShell and secure connections | TLS 1.2 is switched on first |
+| Fish and others keep PATH elsewhere | uv's own PATH setup is used |
+| Windows on ARM | Uses the 64-bit Intel build, as Deno has no ARM package for Windows there |
+| Alpine Linux, 32-bit systems | Not supported at first: says so before installing anything |
+| Run as administrator or root | Warns that it is not needed |
+
+**Shortcut:** desktop and Start menu on Windows, a double-click file on the Mac desktop,
+an app-menu entry on Linux.
+
+**Tested on GitHub** for every pushed change: each line above, in each terminal listed,
+on a clean machine, then a second time over itself, then uninstall. YouTube is not needed.
+
+## 10. Order of work
 
 | Step | Result |
 |---|---|
 | 1 | One video to `.md`, with the cleaning rules and their tests |
 | 2 | Playlists, pacing, resume, fallback |
 | 3 | Live screen and final report |
-| 4 | `doctor` and installers |
+| 4 | `doctor`, installers, shortcut, `update`, `uninstall` |
 | 5 | Layout test, then settle the layout |
-| 6 | User tries 5 videos, fixes, first release |
+| 6 | User tries the install line and 5 videos, fixes, first release with the new README |
 | 7 | The skill |
 
-## 10. Limits
+## 11. Limits
 
 - YouTube has no official way to do this. Its terms restrict automated access, and
   a change on its side can break the tool until yt-dlp updates.
