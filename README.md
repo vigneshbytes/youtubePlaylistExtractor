@@ -14,7 +14,8 @@ backend, no build step, no external scripts, no analytics.
 
 Requests go straight from the visitor's browser to YouTube, so there is no
 shared server for YouTube to block. To avoid being throttled, titles are fetched
-four at a time, cached in the browser, and retried with increasing delays. The
+four at a time, cached in the browser for 30 days, and retried with increasing
+delays. The
 links appear first and do not depend on the titles.
 
 Videos you open are marked in the list. That record stays in your browser.
@@ -31,6 +32,10 @@ API v3**, create an API key, and restrict it to that API and to the website you
 open the page from (for example `https://vigneshbytes.github.io/*`). Never commit
 a key: everything in this repository is public.
 
+"Remember in this browser" saves the key unencrypted in the browser. Every page
+under the same `github.io` address can read it, so only use it on a site whose
+pages you trust.
+
 ## Host it on GitHub Pages
 
 Repository **Settings → Pages → Deploy from a branch**, then choose `main` and
@@ -46,9 +51,23 @@ on disk.
 python3 -m http.server 8000
 ```
 
+Check the HTML and run the tests, which open the page in a real browser with
+YouTube's responses faked. They also run on GitHub in Chromium, Firefox and
+WebKit (Safari's engine) on every push.
+
 ```bash
-npx html-validate@11.30.0 index.html
+npm install
 ```
+
+```bash
+npx playwright install chromium
+```
+
+```bash
+npm run lint && npm test
+```
+
+`index.html` is the whole app. `preview.png` is only used for link previews.
 
 ## License
 
