@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -154,10 +155,10 @@ def explain_uv(output: str) -> str:
 # --- the command and the shortcut ---
 
 def on_path(home: Path) -> bool:
-    return shutil.which("yt2md") is not None or str(home / "bin") in _stored_path(home)
+    return str(home / "bin") in _stored_path()
 
 
-def _stored_path(home: Path) -> str:
+def _stored_path() -> str:
     """The PATH a new terminal will get, which this one may not have yet."""
     if os.name == "nt":
         import winreg
@@ -168,25 +169,58 @@ def _stored_path(home: Path) -> str:
             return ""
     text = ""
     for file in shell_files():
-        with contextlib.suppress(OSError, UnicodeDecodeError):
-            text += file.read_text(encoding="utf-8")
-    return text
+        with contextlib.suppress(OSError):
+            text += file.read_text(encoding="utf-8", errors="surrogateescape")
+    return text.replace("\\", "")
 
 
 def shell_files() -> list[Path]:
     home, config = Path.home(), Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     zsh = Path(os.environ.get("ZDOTDIR") or home)
-    return [home / ".profile", home / ".bash_profile", home / ".bash_login", home / ".bashrc", zsh / ".zshenv", zsh / ".zprofile",
-            zsh / ".zshrc", home / ".kshrc", home / ".cshrc", home / ".tcshrc", config / "fish" / "config.fish",
+    return [home / ".profile", home / ".bash_profile", home / ".bash_login", home / ".bashrc", zsh / ".zshenv",
             config / "fish" / "conf.d" / "yt2md.fish"]
 
 
 def add_to_path(home: Path) -> bool:
+    """For new terminals. Every shell this computer has is told, whichever is in use now."""
     if on_path(home):
         return True
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run([str(uv(home)), "tool", "update-shell"], env=uv_environment(home), capture_output=True, timeout=60, **quiet())
+    folder = str(home / "bin")
+    with contextlib.suppress(OSError):
+        if os.name == "nt":
+            _add_windows_path(folder)
+            return on_path(home)
+        profile, bash_profile, bash_login, bashrc, zshenv, fish = shell_files()
+        quoted = re.sub(r'([\\"$`])', r"\\\1", folder)
+        line = f'export PATH="{quoted}:$PATH"  # added by yt2md\n'
+        # Bash reads only the first of these at login, so a new one must not hide an old one.
+        login = next((f for f in (bash_profile, bash_login, profile) if f.exists()), profile)
+        targets = [login, bashrc]
+        if shutil.which("zsh") or zshenv.exists() or sys.platform == "darwin":
+            targets.append(zshenv)
+        for file in targets:
+            with contextlib.suppress(OSError):
+                before = file.read_text(encoding="utf-8", errors="surrogateescape") if file.exists() else ""
+                gap = "" if not before or before.endswith("\n") else "\n"
+                with open(file, "a", encoding="utf-8") as opened:
+                    opened.write(gap + line)
+        if shutil.which("fish") or fish.parent.parent.is_dir():
+            fish.parent.mkdir(parents=True, exist_ok=True)
+            fish.write_text(f'set -gx PATH "{quoted}" $PATH  # added by yt2md\n', encoding="utf-8")
     return on_path(home)
+
+
+def _add_windows_path(folder: str) -> None:
+    import ctypes
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        try:
+            value, kind = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            value, kind = "", winreg.REG_EXPAND_SZ
+        winreg.SetValueEx(key, "Path", 0, kind, ";".join([folder, *(p for p in value.split(";") if p)]))
+    # Tells Explorer, so terminals opened from now on know it.
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, None)
 
 
 def remove_from_path(home: Path) -> None:
@@ -201,19 +235,17 @@ def remove_from_path(home: Path) -> None:
         return
     for file in shell_files():
         try:
-            lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
-        except (OSError, UnicodeDecodeError):
+            lines = file.read_text(encoding="utf-8", errors="surrogateescape").splitlines(keepends=True)
+        except OSError:
             continue
-        kept: list[str] = []
-        for line in lines:
-            if folder in line:
-                if kept and kept[-1].strip() == "# uv":
-                    kept.pop()
-                continue
-            kept.append(line)
-        if kept != lines:
-            with contextlib.suppress(OSError):
-                file.write_text("".join(kept), encoding="utf-8")
+        kept = [line for line in lines if not (folder in line.replace("\\", "") and "added by yt2md" in line)]
+        if kept == lines:
+            continue
+        with contextlib.suppress(OSError):
+            if kept:
+                file.write_text("".join(kept), encoding="utf-8", errors="surrogateescape")
+            else:
+                file.unlink()  # it held nothing else
 
 
 def shortcut_files() -> list[Path]:
@@ -337,7 +369,7 @@ def uninstall(ui, home: Path, *, progress: bool) -> int:
     if os.name == "nt":
         # The files in use can only go once this program has ended.
         lines = ["@echo off", "ping -n 4 127.0.0.1 >nul", *(f'rmdir /s /q "{f}"' for f in folders), *(f'del /q "{f}"' for f in files),
-                 f'rmdir "{home}"', 'del "%~f0"']
+                 *(f'rmdir "{f}" 2>nul' for f in (home / "runs", home / "raw", home)), 'del "%~f0"']
         script = Path(os.environ.get("TEMP", str(home.parent))) / f"yt2md-remove-{os.getpid()}.cmd"
         script.write_text("\r\n".join(lines), encoding="mbcs")
         subprocess.Popen(["cmd", "/c", str(script)], creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
