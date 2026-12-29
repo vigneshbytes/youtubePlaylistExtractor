@@ -15,12 +15,12 @@ def videos():
 
 
 @pytest.mark.parametrize("width", [30, 60, 120])
-@pytest.mark.parametrize("encoding", ["utf-8", "cp1252"])
-def test_the_live_screen_draws_everywhere(monkeypatch, tmp_path, width, encoding):
+@pytest.mark.parametrize("encoding, old_windows", [("utf-8", False), ("cp1252", False), ("utf-8", None)])  # None: as this computer is
+def test_the_live_screen_draws_everywhere(monkeypatch, tmp_path, width, encoding, old_windows):
     """On every system, in narrow windows, and where the terminal knows few characters."""
     raw = io.BytesIO()
     out = io.TextIOWrapper(raw, encoding=encoding, errors="replace", write_through=True)
-    monkeypatch.setattr(rich.console, "Console", functools.partial(rich.console.Console, file=out, force_terminal=True, width=width))
+    monkeypatch.setattr(rich.console, "Console", functools.partial(rich.console.Console, file=out, force_terminal=True, width=width, legacy_windows=old_windows))
     screen = ui.Live(interactive=False)
     run = {"run": "r1", "kind": "playlist", "id": "PL", "title": "Maths", "folder": str(tmp_path), "videos": {v["id"]: v for v in videos()}}
     pace = engine.Pace(4)
@@ -37,7 +37,7 @@ def test_the_live_screen_draws_everywhere(monkeypatch, tmp_path, width, encoding
     screen.end(run, 3, videos(), "", None)
     shown = raw.getvalue().decode(encoding)
     assert "Not markup[/bold]" in shown or width == 30
-    assert "2 of 4 saved" in shown and "YouTube asked us" in shown and ("✓" in shown) == (encoding == "utf-8")
+    assert "2 of 4 saved" in shown and "YouTube asked us" in shown and ("✓" in shown) == (encoding == "utf-8" and not screen.console.legacy_windows)
 
 
 def test_time_left_uses_recent_videos_and_ignores_sleep(monkeypatch):
