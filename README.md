@@ -216,7 +216,7 @@ Watch Later, Liked videos, private playlists, other websites.
 
 | Code | Meaning | What to do |
 |---|---|---|
-| 0 | Everything asked for was saved, or there was nothing new | Nothing |
+| 0 | Everything that could be fetched was saved, or there was nothing new | Nothing. Videos known to be private or deleted are still named in `missing` |
 | 1 | Something unexpected: five videos in a row failed the same way, or yt2md itself failed | `yt2md update`, then `yt2md resume`. If it happens again, open an issue |
 | 2 | Link or option not usable, or a choice is needed | Correct it; the message says how |
 | 3 | Finished, but some videos are missing | Read the reasons |
