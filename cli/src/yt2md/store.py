@@ -1,0 +1,149 @@
+"""Progress and raw data on disk. Every write is complete or not there at all."""
+
+import hashlib
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+WAITING, FETCHED, SAVED = "waiting", "fetched", "saved"
+SKIPPED, LISTED, LATER, FAILED = "skipped", "listed", "later", "failed"
+LISTED_AGAIN_AFTER = 7 * 86400  # automatic captions can arrive days after a video
+
+
+def write_file(path: Path, content: str) -> None:
+    """Under a temporary name first, so no half-written file can exist."""
+    temporary = path.with_name(f".{path.name[:40]}.{os.getpid()}.tmp")
+    try:
+        with open(temporary, "w", encoding="utf-8", newline="\n") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def fingerprint(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+class Busy(Exception):
+    """Another yt2md is already working."""
+
+
+class Store:
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.runs = home / "runs"
+        self.raw = home / "raw"
+        self._lock = None
+
+    def prepare(self) -> None:
+        for folder in (self.runs, self.raw):
+            folder.mkdir(parents=True, exist_ok=True)
+
+    # --- one yt2md at a time ---
+
+    def lock(self) -> None:
+        """Held by the system, so a crash releases it."""
+        self.prepare()
+        file = open(self.home / "lock", "a+")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            file.close()
+            raise Busy from None
+        self._lock = file
+
+    def unlock(self) -> None:
+        if self._lock:
+            self._lock.close()
+            self._lock = None
+
+    # --- runs ---
+
+    def _path(self, kind: str, key: str) -> Path:
+        return self.runs / f"{kind}-{key}.json"
+
+    def all(self) -> list[dict]:
+        """Newest first."""
+        found = {}
+        for path in self.runs.glob("*.json*"):
+            name = path.name.removesuffix(".bak")
+            if name.endswith(".json") and name not in found and (run := self._read(self.runs / name)):
+                found[name] = run
+        return sorted(found.values(), key=lambda r: r["updated"], reverse=True)
+
+    def find(self, kind: str, key: str) -> dict | None:
+        return self._read(self._path(kind, key))
+
+    def _read(self, path: Path) -> dict | None:
+        for candidate in (path, path.with_name(path.name + ".bak")):
+            try:
+                run = json.loads(candidate.read_text(encoding="utf-8"))
+                if isinstance(run, dict) and isinstance(run["videos"], dict) and run["folder"]:
+                    return run
+            except (OSError, ValueError, KeyError):
+                continue
+        return None
+
+    def new(self, kind: str, key: str, title: str, channel: str | None, folder: Path) -> dict:
+        numbers = [int(r["run"][1:]) for r in self.all() if re.fullmatch(r"r\d+", r["run"])]
+        return {"version": 1, "run": f"r{max(numbers, default=0) + 1}", "kind": kind, "id": key,
+                "title": title, "channel": channel, "folder": str(folder), "finished": False,
+                "shared": [], "videos": {}, "updated": time.time()}
+
+    def save(self, run: dict) -> None:
+        self.prepare()
+        run["updated"] = time.time()
+        path = self._path(run["kind"], run["id"])
+        if path.exists():
+            os.replace(path, path.with_name(path.name + ".bak"))
+        write_file(path, json.dumps(run, ensure_ascii=False, indent=1))
+
+    # --- what YouTube returned ---
+
+    def save_raw(self, raw: dict) -> None:
+        self.prepare()
+        write_file(self.raw / f"{raw['id']}.json", json.dumps(raw, ensure_ascii=False))
+
+    def load_raw(self, video_id: str) -> dict | None:
+        try:
+            raw = json.loads((self.raw / f"{video_id}.json").read_text(encoding="utf-8"))
+            return raw if raw["id"] == video_id and raw["captions"]["cues"] else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+
+def new_video(video_id: str, title: str | None, position: int) -> dict:
+    return {"id": video_id, "title": title, "position": position, "status": WAITING}
+
+
+def to_do(run: dict, *, skipped: bool = False) -> list[dict]:
+    """What a run would fetch now, in playlist order."""
+    again = {WAITING, LATER, FAILED} | ({SKIPPED} if skipped else set())
+
+    def wanted(video: dict) -> bool:
+        if video.get("removed"):
+            return False
+        if video["status"] == LISTED:
+            return skipped or time.time() - video.get("tried", 0) > LISTED_AGAIN_AFTER
+        return video["status"] in again
+
+    return sorted((v for v in run["videos"].values() if wanted(v)), key=lambda v: v["position"])
+
+
+def counts(run: dict) -> dict[str, int]:
+    videos = [v for v in run["videos"].values() if not v.get("removed")]
+    result = {name: sum(v["status"] == name for v in videos) for name in (SAVED, SKIPPED, LISTED, LATER, FAILED)}
+    result["left"] = sum(v["status"] in (WAITING, FETCHED) for v in videos)
+    result["total"] = len(videos)
+    return result

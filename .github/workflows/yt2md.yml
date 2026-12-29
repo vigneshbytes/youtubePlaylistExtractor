@@ -1,0 +1,161 @@
+name: yt2md
+on:
+  push:
+    paths: ["cli/**", "install.sh", "install.ps1", ".github/workflows/yt2md.yml"]
+  pull_request:
+    paths: ["cli/**", "install.sh", "install.ps1", ".github/workflows/yt2md.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  REF: ${{ github.event.pull_request.head.sha || github.sha }}
+  SCRIPTS: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}
+  YT2MD_SOURCE: https://github.com/${{ github.repository }}/archive/${{ github.event.pull_request.head.sha || github.sha }}.zip#subdirectory=cli
+  YT2MD_NO_START: "1"
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: pipx install uv==0.14.0
+      - run: uv run --python ${{ matrix.python }} pytest -q
+
+  # The line from the README, on a clean machine, in every terminal it names.
+  install-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        terminal: [cmd, powershell, pwsh]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Install from Command Prompt
+        if: matrix.terminal == 'cmd'
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -c "irm %SCRIPTS%/install.ps1 | iex"
+      - name: Install from Windows PowerShell
+        if: matrix.terminal == 'powershell'
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -c "irm $env:SCRIPTS/install.ps1 | iex"
+      - name: Install from PowerShell 7
+        if: matrix.terminal == 'pwsh'
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -c "irm $env:SCRIPTS/install.ps1 | iex"
+      - name: A new terminal finds and runs it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          if ((Get-Command yt2md).Source -ne "$env:LOCALAPPDATA\yt2md\bin\yt2md.exe") { throw "wrong yt2md: $((Get-Command yt2md).Source)" }
+          yt2md --version
+          yt2md doctor --json; if ($LASTEXITCODE) { throw 'doctor' }
+          yt2md "https://vimeo.com/1" --yes; if ($LASTEXITCODE -ne 2) { throw "exit code $LASTEXITCODE, not 2" }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\yt2md.lnk")) { throw 'no desktop shortcut' }
+          yt2md update; if ($LASTEXITCODE) { throw 'update' }
+      - name: Again over itself, then remove it
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -c "irm $env:SCRIPTS/install.ps1 | iex"; if ($LASTEXITCODE) { throw 'second install' }
+          & "$env:LOCALAPPDATA\yt2md\bin\yt2md.exe" uninstall --yes; if ($LASTEXITCODE) { throw 'uninstall' }
+          Start-Sleep 15
+          Get-ChildItem -Recurse -Depth 1 "$env:LOCALAPPDATA\yt2md" -ErrorAction SilentlyContinue
+          if (Test-Path "$env:LOCALAPPDATA\yt2md\tools") { throw 'the tool is still there' }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -like '*yt2md*') { throw 'still in PATH' }
+          if (Test-Path "$([Environment]::GetFolderPath('Desktop'))\yt2md.lnk") { throw 'shortcut still there' }
+
+  install-unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+        terminal: [bash, zsh, fish]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Get the terminal
+        run: |
+          command -v ${{ matrix.terminal }} || (sudo apt-get update -q && sudo apt-get install -qy ${{ matrix.terminal }}) || brew install ${{ matrix.terminal }}
+          sudo chsh -s "$(command -v ${{ matrix.terminal }})" "$USER" || true
+      - name: Install with the line from the README
+        run: SHELL="$(command -v ${{ matrix.terminal }})" ${{ matrix.terminal }} -c 'curl -LsSf $SCRIPTS/install.sh | sh'
+      - name: A new terminal finds and runs it
+        run: |
+          set -eu
+          export SHELL="$(command -v ${{ matrix.terminal }})"
+          ${{ matrix.terminal }} -ic 'command -v yt2md; yt2md --version; yt2md doctor --json; yt2md update'
+          code=0; ${{ matrix.terminal }} -ic 'yt2md "https://vimeo.com/1" --yes' || code=$?
+          test $code = 2
+          ls ~/Desktop/yt2md.command 2>/dev/null || ls ~/.local/share/applications/yt2md.desktop
+      - name: Again over itself, then remove it
+        run: |
+          set -eu
+          export SHELL="$(command -v ${{ matrix.terminal }})"
+          curl -LsSf $SCRIPTS/install.sh | sh
+          ${{ matrix.terminal }} -ic 'yt2md uninstall --yes'
+          ! ls ~/.local/share/yt2md "$HOME/Library/Application Support/yt2md" ~/Desktop/yt2md.command ~/.local/share/applications/yt2md.desktop 2>/dev/null
+          ! grep -rs 'yt2md/bin' ~/.bashrc ~/.bash_profile ~/.profile ~/.zshenv ~/.zshrc ~/.config/fish
+
+  install-bare-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:12-slim", prepare: "apt-get update -q && apt-get install -qy wget ca-certificates", works: "yes" }
+          - { image: "fedora:latest", prepare: "true", works: "yes" }
+          - { image: "alpine:latest", prepare: "true", works: "no" }
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          docker run --rm -e SCRIPTS -e YT2MD_SOURCE -e YT2MD_NO_START "${{ matrix.image }}" sh -c '
+            ${{ matrix.prepare }} >/dev/null 2>&1
+            if command -v curl >/dev/null; then curl -LsSf $SCRIPTS/install.sh | sh; else wget -qO- $SCRIPTS/install.sh | sh; fi
+            code=$?
+            if [ "${{ matrix.works }}" = no ]; then test $code != 0; else ~/.local/share/yt2md/bin/yt2md doctor; fi'
+
+  # Real YouTube often refuses GitHub's machines, so this informs and never fails a change.
+  real-youtube:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[real youtube]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: cli
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: pipx install uv==0.14.0
+      - run: uv run --python 3.13 yt2md "https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab" --limit 3 --yes --plain --verbose --out out || echo "exit code $?"
+      - if: always()
+        run: for f in out/*/*.md; do echo "=== $f"; head -c 1500 "$f"; echo; echo ...; tail -n 25 "$f"; done
+
+  layout:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[layout]')
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [granite, bge]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: pipx install uv==0.14.0
+      - run: uv run --with tokenizers==0.23.2 --with chonkie==1.7.0 --with onnxruntime --with numpy python tests/layout/measure.py ${{ matrix.model }}

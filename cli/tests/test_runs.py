@@ -1,0 +1,354 @@
+import json
+import re
+from pathlib import Path
+
+import pytest
+from conftest import LINK, PL
+
+from yt2md import engine, render, store, system
+from yt2md.youtube import NetworkProblem
+
+NOW = ("--yes", "--json")
+
+
+def test_a_playlist_becomes_a_folder(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
+    done = world.run(LINK, *NOW)
+    assert done.code == 0, done.err
+    assert world.files() == [render.OVERVIEW, *(f"{n:03} - Lecture {n}.md" for n in range(1, 8))]
+    first = world.read("001 - Lecture 1.md")
+    assert first.startswith('# Lecture 1\n\nVideo 1 in the playlist "Maths: part 1" by Open College.\n\nThis is sentence 1 of lecture 1, and it')
+    assert "What lecture 1 is about." in first and "Join our degree" not in first and "first!" not in first
+    overview = world.read(render.OVERVIEW)
+    assert "Join our degree" in overview and "7. Lecture 7: https://www.youtube.com/watch?v=vid00000007" in overview
+    start, end = done.event("start")[0], done.event("end")[0]
+    assert (start["total"], start["to_do"], end["code"], end["saved"], end["left"]) == (7, 7, 0, 7, 0)
+    video = done.event("video")[0]
+    assert (video["result"], video["captions"], video["source"], video["comments"], video["file"]) == ("saved", "person", "yt-dlp", 5, "001 - Lecture 1.md")
+
+
+def test_no_timestamps_reach_the_files(world):
+    world.playlist("Lecture CHAPTERS 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    for name in world.files():
+        assert not re.search(r"\d:\d\d", world.read(name)), name
+    assert "\n## Second part\n" in world.read("001 - Lecture CHAPTERS 1.md")
+
+
+def test_every_way_a_video_can_be_missing(world):
+    world.playlist("Lecture 1", "PRIVATE 2", "MEMBERS 3", "DELETED 4", "LIVE 5", "SILENT 6", "FLAKY 7", "BACKUP 8", "HIDDEN 9", "AUTO 10", "NOCAPS 11", hidden=2)
+    done = world.run(LINK, *NOW)
+    assert done.code == 3
+    results = {v["number"]: (v["result"], v.get("reason") or v.get("source")) for v in done.event("video")}
+    assert results == {1: ("saved", "yt-dlp"), 3: ("skipped", "members_only"), 4: ("skipped", "deleted"), 5: ("later", "live"),
+                       6: ("listed", "no_captions"), 7: ("failed", "network"), 8: ("saved", "youtube-transcript-api"),
+                       9: ("failed", "network"), 10: ("saved", "yt-dlp"), 11: ("failed", "network")}
+    end = done.event("end")[0]
+    assert {k: end[k] for k in ("saved", "skipped", "listed", "later", "failed", "left", "total")} == \
+        {"saved": 3, "skipped": 3, "listed": 1, "later": 1, "failed": 3, "left": 0, "total": 11}
+    assert "vid00000002" not in world.fetched()  # known to be private, so not asked for
+    overview = world.read(render.OVERVIEW)
+    assert "- Untitled video (video 2): private" in overview and "SILENT 6 (video 6): has no captions" in overview
+    assert "written by a person" in world.read("008 - BACKUP 8.md") and "automatic" in world.read("010 - AUTO 10.md")
+    assert "counts 13, but lists 11" in done.err
+
+
+def test_only_what_makes_sense_is_tried_again(world):
+    world.playlist("Lecture 1", "MEMBERS 2", "LIVE 3", "SILENT 4", "FLAKY 5")
+    world.run(LINK, *NOW)
+    world.youtube.calls.clear()
+    world.run(LINK, *NOW)
+    assert world.fetched() == ["vid00000003", "vid00000005"]
+    world.youtube.calls.clear()
+    world.run(LINK, *NOW, "--retry-skipped")
+    assert world.fetched() == ["vid00000002", "vid00000003", "vid00000004", "vid00000005"]
+
+
+def test_a_grown_playlist_adds_files_and_changes_none(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 7)])
+    world.run(LINK, *NOW)
+    before = {n: world.read(n) for n in world.files()}
+    world.youtube.calls.clear()
+    world.playlist("Lecture 9", *[f"Lecture {n}" for n in range(1, 6)], "Lecture 7")  # one added in front, 6 removed
+    done = world.run(LINK, *NOW)
+    assert done.code == 0 and world.fetched() == ["vid00000009", "vid00000007"]
+    after = {n: world.read(n) for n in world.files()}
+    assert {n: after[n] for n in before if n != render.OVERVIEW} == {n: t for n, t in before.items() if n != render.OVERVIEW}
+    assert {"001 - Lecture 9.md", "007 - Lecture 7.md"} <= set(after)
+    assert "## Saved earlier, no longer in the playlist\n\n- Lecture 6" in after[render.OVERVIEW]
+
+
+def test_nothing_new(world):
+    world.playlist("Lecture 1")
+    world.run(LINK, *NOW)
+    world.youtube.calls.clear()
+    done = world.run(LINK, "--yes")
+    assert done.code == 0 and "Up to date. Saved." in done.out and not world.fetched()
+
+
+def test_refused_once_waits_refused_again_stops_and_resumes(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 5)])
+    world.run(LINK, *NOW, "--limit", "1")
+    world.youtube.blocks = 1
+    done = world.run("resume", *NOW, "--limit", "1")
+    assert done.code == 0 and done.event("wait")[0]["reason"] == "youtube_refusing"
+    world.youtube.blocks = 99
+    done = world.run("resume", *NOW)
+    assert done.code == 4 and len(done.event("wait")) == 1
+    assert done.event("end")[0]["saved"] == 2 and done.event("end")[0]["left"] == 2
+    assert world.files() == [render.OVERVIEW, "001 - Lecture 1.md", "002 - Lecture 2.md"]  # nothing finished is held back
+    world.youtube.blocks = 0
+    done = world.run("resume", "--yes")
+    assert done.code == 0 and "4 of 4 saved" in done.out
+    assert world.run("resume", "--yes").out == "Nothing to continue.\n"
+
+
+def test_refused_before_it_starts(world):
+    world.playlist("Lecture 1")
+    world.youtube.blocks = 99
+    done = world.run(LINK, *NOW)
+    assert done.code == 4 and done.event("error")[0]["code"] == 4 and not (world.out / "Maths part 1").exists()
+
+
+def test_internet_lost_and_back(world, monkeypatch):
+    world.playlist("Lecture 1", "Lecture 2")
+    answers = iter([False, False, True])
+    monkeypatch.setattr(engine, "online", lambda: next(answers, True))
+    world.youtube.offline = 1
+    done = world.run(LINK, *NOW)
+    assert done.code == 0 and done.event("wait")[0]["reason"] == "no_internet" and done.event("end")[0]["saved"] == 2
+
+
+def test_internet_lost_for_good(world, monkeypatch):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW, "--limit", "1")
+    monkeypatch.setattr(engine, "online", lambda: False)
+    world.youtube.offline = 99
+    done = world.run("resume", *NOW)
+    assert done.code == 5 and done.event("end")[0]["message"] == "There is no internet connection."
+    assert done.event("end")[0]["left"] == 1
+
+
+def test_stops_when_youtube_changed_something(world):
+    world.playlist("Lecture 0", *[f"BROKEN {n}" for n in range(1, 12)])
+    done = world.run(LINK, "--yes")
+    assert done.code == 1 and len(world.fetched()) == 6 and "yt2md update" in done.out
+    assert "001 - Lecture 0.md" in world.files()
+
+
+def test_disk_problem_stops_and_loses_nothing(world, monkeypatch):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
+    real = store.write_file
+
+    def full(path, content):
+        if path.suffix == ".md":
+            raise OSError(28, "No space left on device")
+        real(path, content)
+    monkeypatch.setattr(store, "write_file", full)
+    done = world.run(LINK, *NOW)
+    assert done.code == 5 and "disk is full" in done.event("end")[0]["message"]
+    monkeypatch.setattr(store, "write_file", real)
+    world.youtube.calls.clear()
+    done = world.run("resume", *NOW)
+    assert done.code == 0 and len(world.files()) == 8
+    assert world.fetched() == ["vid00000006", "vid00000007"]  # the first five were kept as raw data
+
+
+def test_an_unexpected_error_keeps_what_was_done(world, monkeypatch):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 4)])
+    real = world.youtube.details
+
+    def odd(self, vid):
+        if vid.endswith("3"):
+            raise ZeroDivisionError("surprise")
+        return real(self, vid)
+    monkeypatch.setattr(world.youtube, "details", odd)
+    done = world.run(LINK, *NOW)
+    assert done.code == 1 and "ZeroDivisionError" in done.event("error")[0]["message"]
+    assert world.files() == [render.OVERVIEW, "001 - Lecture 1.md", "002 - Lecture 2.md"]
+    assert "surprise" in next((world.home / "logs").glob("*.log")).read_text()
+
+
+@pytest.mark.parametrize("damage", ["", "{", '{"videos": 3}'])
+def test_damaged_progress_uses_the_copy(world, damage):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 4)])
+    world.run(LINK, *NOW)
+    next((world.home / "runs").glob("*.json")).write_text(damage)
+    world.youtube.calls.clear()
+    assert world.run(LINK, *NOW).code == 0 and not world.fetched()
+
+
+def test_lost_progress_is_worked_out_from_the_files(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 4)])
+    world.run(LINK, *NOW)
+    for file in (world.home / "runs").iterdir():
+        file.unlink()
+    for file in (world.home / "raw").iterdir():
+        file.unlink()
+    world.youtube.calls.clear()
+    done = world.run(LINK, *NOW)
+    assert done.code == 0 and not world.fetched() and len(world.files()) == 4
+
+
+def test_someone_elses_folder_is_left_alone(world):
+    (world.out / "Maths part 1").mkdir()
+    (world.out / "Maths part 1" / "notes.txt").write_text("mine")
+    world.playlist("Lecture 1")
+    world.run(LINK, *NOW)
+    assert world.files() == ["notes.txt"] and "001 - Lecture 1.md" in world.files("Maths part 1 (2)")
+
+
+def test_a_deleted_file_stays_deleted_and_a_deleted_folder_comes_back(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    (world.out / "Maths part 1" / "001 - Lecture 1.md").unlink()
+    world.youtube.calls.clear()
+    world.run(LINK, *NOW)
+    assert "001 - Lecture 1.md" not in world.files()
+    __import__("shutil").rmtree(world.out / "Maths part 1")
+    world.run(LINK, *NOW)
+    assert len(world.files()) == 3 and not world.fetched()
+
+
+def test_another_folder_gets_every_file_without_youtube(world, tmp_path):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    world.youtube.calls.clear()
+    done = world.run(LINK, *NOW, "--out", str(tmp_path / "Study"))
+    assert done.code == 0 and not world.fetched()
+    assert len(list((tmp_path / "Study" / "Maths part 1").iterdir())) == 3 == len(world.files())
+
+
+def test_rebuild(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    folder = world.out / "Maths part 1"
+    (folder / "001 - Lecture 1.md").write_text("my own notes")
+    (folder / "002 - Lecture 2.md").unlink()
+    world.youtube.calls.clear()
+    assert world.run("rebuild", str(folder)).code == 2
+    done = world.run("rebuild", str(folder), "--yes", "--comments", "0")
+    assert done.code == 0 and "Rebuilt 1 files. Kept 1 that you edited." in done.out and not world.youtube.calls
+    assert world.read("001 - Lecture 1.md") == "my own notes" and render.COMMENTS_HEADING not in world.read("002 - Lecture 2.md")
+    assert world.run("rebuild", "/nowhere", "--yes").code == 2
+
+
+def test_large_runs_need_a_clear_yes(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 206)])
+    done = world.run(LINK, *NOW)
+    assert done.code == 2 and "--all" in done.event("error")[0]["message"] and not world.fetched()
+    done = world.run(LINK, *NOW, "--limit", "2")
+    assert done.code == 0 and done.event("end")[0]["left"] == 203
+    assert world.run(LINK, *NOW, "--all").event("end")[0]["saved"] == 205
+
+
+def test_dry_run_saves_nothing(world, tmp_path):
+    world.playlist("Lecture 1", "PRIVATE 2", "Lecture 3")
+    done = world.run(LINK, *NOW, "--dry-run", "--out", str(tmp_path / "New"))
+    assert done.code == 0 and [v["number"] for v in done.event("video")] == [1, 3] and done.event("video")[0]["result"] == "to_do"
+    assert not (tmp_path / "New").exists() and not world.files() and not list((world.home / "runs").glob("*"))
+
+
+def test_one_video(world):
+    world.playlist("Lecture 5")
+    link = "https://youtu.be/vid00000005"
+    done = world.run(link, *NOW)
+    assert done.code == 0 and [p.name for p in world.out.iterdir()] == ["Lecture 5.md"]
+    assert (world.out / "Lecture 5.md").read_text().startswith("# Lecture 5\n\nA YouTube video by Open College.\n")
+    both = f"https://www.youtube.com/watch?v=vid00000005&list={PL}"
+    assert world.run(both, *NOW).code == 2
+    assert world.run(both, *NOW, "--video").code == 0
+    world.youtube.calls.clear()
+    world.run(both, *NOW, "--playlist")
+    assert world.files() == [render.OVERVIEW, "001 - Lecture 5.md"] and not world.fetched()  # saved data is shared
+
+
+def test_several_links_and_the_worst_result(world):
+    world.playlist("Lecture 1")
+    world.playlist("SILENT 2", key="PLother000000", title="Other")
+    done = world.run(LINK, LINK.replace(PL, "PLother000000"), LINK.replace(PL, "PLmissing00000"), *NOW)
+    assert done.code == 2 and len(done.event("end")) == 2 and "private, deleted or mistyped" in done.event("error")[0]["message"]
+
+
+@pytest.mark.parametrize("args, code, says", [
+    (["https://vimeo.com/1"], 2, "not a YouTube link"), ([], 2, "Give a link"), ([LINK, "--comments", "500"], 2, "0 to 100"),
+    ([LINK, "--limit", "0"], 2, "from 1"), (["resume", "r99"], 2, 'no run "r99"'), (["status", "x"], 2, "nothing after it"),
+    (["rebuild"], 2, "Say which folder"), (["update"], 5, "not set up by the yt2md installer"), (["uninstall", "--yes"], 5, "not set up by"),
+])
+def test_wrong_use_says_what_to_do(world, args, code, says):
+    done = world.run(*args)
+    assert done.code == code and says in done.out
+    done = world.run(*args, "--json")
+    assert done.code == code and (says in done.event("error")[0]["message"])
+
+
+def test_folder_that_cannot_be_used(world):
+    world.playlist("Lecture 1")
+    (world.out / "file").write_text("")
+    done = world.run(LINK, *NOW, "--out", str(world.out / "file"))
+    assert done.code == 5 and "is a file, not a folder" in done.event("error")[0]["message"]
+
+
+def test_one_at_a_time(world):
+    world.playlist("Lecture 1")
+    other = store.Store(world.home)
+    other.lock()
+    done = world.run(LINK, *NOW)
+    assert done.code == 5 and "another window" in done.event("error")[0]["message"]
+    other.unlock()
+    assert world.run(LINK, *NOW).code == 0
+
+
+def test_status(world):
+    assert world.run("status").out == "No runs yet.\n"
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW, "--limit", "1")
+    line = world.run("status").out
+    assert line.startswith("r1") and "1 of 2" in line and "1 left" in line
+    assert world.run("status", "--json").events[0]["left"] == 1
+
+
+def test_options_are_remembered_by_resume(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW, "--limit", "1", "--comments", "0")
+    world.run("resume", *NOW)
+    assert all(render.COMMENTS_HEADING not in world.read(n) for n in world.files())
+
+
+def test_doctor(world):
+    done = world.run("doctor", "--json")
+    seen = done.events[0]
+    assert seen["event"] == "doctor" and set(seen["parts"]) == {"yt-dlp", "youtube-transcript-api", "Rich", "Deno"}
+    text = json.dumps(seen) + world.run("doctor").out
+    import getpass
+    import socket
+    assert socket.gethostname() not in text and str(Path.home()) not in text
+    assert getpass.getuser() == "root" or getpass.getuser() not in text
+
+
+def test_the_log_names_no_one():
+    import logging
+
+    from yt2md.cli import Private
+    line = Private("%(message)s").format(logging.LogRecord("x", 10, "", 1, f"{Path.home()}/a https://x/?ip=1.2.3.4&b=1", (), None))
+    assert line == "~/a https://x/?ip=...&b=1"
+
+
+def test_same_failure_is_recognised_across_videos():
+    assert engine.signature("ERROR: [youtube] vid00000001: odd") == engine.signature("ERROR: [youtube] abcdefghijk: odd")
+
+
+def test_backup_refused_is_not_youtube_refusing_us(world, monkeypatch):
+    world.playlist("NOCAPS 1", "Lecture 2")
+
+    def refused(self, vid):
+        raise NetworkProblem("the backup tool was refused")
+    monkeypatch.setattr(world.youtube, "backup", refused)
+    done = world.run(LINK, *NOW)
+    assert done.code == 3 and not done.event("wait") and done.event("end")[0]["saved"] == 1
+
+
+def test_uv_messages_are_explained():
+    assert "secure connection" in system.explain_uv("error: invalid peer certificate")
+    assert "internet" in system.explain_uv("error sending request for url")
+    assert "disk is full" in system.explain_uv("No space left on device (os error 28)")
