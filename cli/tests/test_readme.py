@@ -66,7 +66,7 @@ def test_the_json_examples_have_the_real_fields(world):
 def test_numbers_in_the_text_are_the_real_ones():
     from yt2md import engine, store, text
     assert f"{engine.BETWEEN_VIDEOS[0]} to {engine.BETWEEN_VIDEOS[1]} s" in REFERENCE
-    assert f"Waits {engine.BLOCK_WAIT // 60} minutes once" in REFERENCE and f"up to {engine.OFFLINE_LIMIT // 60} minutes" in REFERENCE
+    assert f"Waits {engine.BLOCK_WAIT // 60} minutes once per run" in REFERENCE and f"up to {engine.OFFLINE_LIMIT // 60} minutes" in REFERENCE
     assert f"{engine.SAME_FAILURES} videos in a row" in REFERENCE and f"about {engine.SECONDS_PER_VIDEO} seconds per video" in REFERENCE
     assert f"more than {cli.MANY} videos" in REFERENCE and f"after {store.LISTED_AGAIN_AFTER // 86400} days" in REFERENCE
     assert f"{text.MIN_WORDS} to {text.MAX_WORDS} words" in REFERENCE and render.OVERVIEW in REFERENCE and render.COMMENTS_HEADING in REFERENCE

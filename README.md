@@ -114,7 +114,7 @@ that folder. For hundreds of videos, add them in parts.
 | Save somewhere else | `yt2md "LINK" --out "D:\Study"` |
 | See how far each playlist got | `yt2md status` |
 | Try skipped videos again too | `yt2md "LINK" --retry-skipped` |
-| Write the files again, without YouTube | `yt2md rebuild "FOLDER"` |
+| Write the files again, without YouTube (then delete the old ones in SurfSense) | `yt2md rebuild "FOLDER"` |
 | Leave out comments | `yt2md "LINK" --comments 0` |
 | Try only the first 5 videos | `yt2md "LINK" --limit 5` |
 | Check and repair the tool | `yt2md doctor` |
@@ -192,14 +192,14 @@ Everything needed to run yt2md without a person at the keyboard, and to know wha
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--out FOLDER` | Downloads | Where the playlist's folder is created |
-| `--comments N` | 20 | Top comments per video, 0 to 100. 0 leaves them out |
+| `--out FOLDER` | Downloads | Where the playlist's folder is created. For a playlist saved before in another place, its files are written again here from saved data, the old ones stay, and yt2md goes on in the new folder |
+| `--comments N` | 20 | Top comments per video, 0 to 100. 0 leaves them out. Also for `rebuild`. Remembered for each playlist |
 | `--lang CODE` | spoken language | Another caption language, such as `hi`, if the video has it |
 | `--limit N` | none | Only the first N videos not saved yet |
-| `--all` | off | Confirms a run of more than 200 videos |
+| `--all` | off | Confirms a run of more than 200 videos. Remembered, so `resume` does not need it again |
 | `--video` / `--playlist` | asks | What to take when a link names both |
-| `--retry-skipped` | off | Also tries private, deleted and other skipped videos again |
-| `--dry-run` | off | Shows what would be fetched, saves nothing |
+| `--retry-skipped` | off | Also tries `skipped` videos (private, deleted and so on) and `listed` ones (no captions) again |
+| `--dry-run` | off | Shows what would be fetched and how long it takes, saves nothing |
 | `--yes` | off | Asks nothing and takes the safe answer |
 | `--json` | off | One JSON object per line on standard output; messages go to standard error |
 | `--plain` | automatic | No colours, symbols or moving bar |
@@ -231,7 +231,7 @@ Watch Later, Liked videos, private playlists, other websites.
 {"event": "video", "number": 1, "id": "F9BZ5JsnjYM", "title": "W1_L0: ...", "result": "saved", "captions": "person", "source": "yt-dlp", "comments": 18, "file": "001 - W1_L0 ....md"}
 {"event": "video", "number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only"}
 {"event": "wait", "reason": "youtube_refusing", "seconds": 600}
-{"event": "end", "run": "r12", "code": 3, "saved": 84, "skipped": 2, "listed": 1, "later": 0, "failed": 0, "left": 0, "total": 87, "folder": "...", "log": "..."}
+{"event": "end", "run": "r12", "code": 3, "saved": 84, "skipped": 2, "listed": 1, "later": 0, "failed": 0, "left": 0, "total": 87, "missing": [{"number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only"}], "folder": "...", "log": "..."}
 {"event": "error", "code": 2, "message": "That is not a YouTube link. ..."}
 ```
 
@@ -244,9 +244,19 @@ Watch Later, Liked videos, private playlists, other websites.
 | `reason` of a video | `private`, `deleted`, `members_only`, `paid`, `age_restricted`, `region_blocked`, `no_captions`, `live`, `not_released`, `network`, `unknown` |
 | `reason` of a wait | `youtube_refusing`, `no_internet` |
 
-The numbers in `end` count the whole playlist, not only this run. `video` comes when a video is
-fetched. The files of a new run's first videos follow at the fifth, or at the end.
-Videos already known to be private or deleted get no `video` line, only a place in `end`.
+- **`end`** counts the whole playlist, not only this run. `left` is what was not tried yet, and
+  `resume` gets it. `missing` names every other unsaved video with its reason, also those already
+  known to be private or deleted, which get no `video` line. With codes 1, 4 and 5 there is also a
+  `message`.
+- **`video`** comes when a video is fetched. The files of a new run's first videos follow at the
+  fifth, or at the end.
+- **`--dry-run`** gives `start`, with the expected time in `seconds_estimate`, and a `video` line for
+  each video it would fetch.
+- **`status`** gives one `run` per playlist, with the counts of `end`, the `folder`, and `finished`:
+  true once every video was tried, even if some failed.
+- **`doctor`** gives `ok`, `system`, `parts` with versions, `problems`, and `on_path`: whether new
+  terminals know the command (null when yt2md was not set up by its installer).
+- **`rebuild`** gives `written`, `kept` (files the user edited) and `lost` (saved data is gone).
 
 `status`, `doctor` and `rebuild` also accept `--json`.
 
@@ -260,7 +270,10 @@ link -> list of videos -> for each video, one at a time:
      -> overview -> report
 ```
 
-**Captions chosen:** the spoken language; a person's before automatic; never a translation.
+**Captions chosen:** those in the spoken language, a person's before automatic ones, and never a
+translation. A video spoken in English with German captions by a person and automatic English
+ones gets the automatic English ones. When YouTube does not tell the spoken language, the first
+captions written by a person are used.
 
 **Tried again on a later run:** `failed` and `later` videos always, `listed` ones after 7 days,
 `skipped` ones only with `--retry-skipped`. Saved videos never.
@@ -273,7 +286,7 @@ link -> list of videos -> for each video, one at a time:
 | Problem | Reaction |
 |---|---|
 | One request fails | 3 tries, waiting 2, 4 and 8 s |
-| YouTube refuses | Waits 10 minutes once, then stops with code 4 |
+| YouTube refuses | Waits 10 minutes once per run. The next refusal stops the run with code 4 |
 | Internet lost | Waits up to 30 minutes, then stops with code 5 |
 | Disk full or folder gone | Asks a person what to do; with `--yes` stops with code 5 |
 | The backup tool is refused | That video fails, the run goes on without the backup |
@@ -319,7 +332,9 @@ and `raw/`.
   lists every video with its link, the shared description text, and what is missing and why.
 - UTF-8, no YAML block, no timestamps, no empty sections.
 - A single video becomes `Title.md`, straight in the chosen folder, without an overview.
-- A file never changes once written, except through `rebuild`. The overview does change.
+- A file never changes once written, so a folder can be uploaded to SurfSense again: it skips files
+  it already has. Only the overview changes, so delete the old one there first.
+- `rebuild` does change files. After it, delete the whole folder in SurfSense, then upload it again.
 
 **Why this layout:** it follows how SurfSense 2.4.0 cuts files: at headings, then blank
 lines, into passages of at most 480 tokens, searched by meaning and by words. Other apps

@@ -125,6 +125,12 @@ def _title(video: dict) -> str:
     return render.text.one_line(video.get("title")) or "Untitled video"
 
 
+def unsaved(run: dict) -> list[dict]:
+    """Every video that was tried or known to be out of reach, with its reason."""
+    return sorted((v for v in run["videos"].values() if not v.get("removed") and v["status"] in
+                   (store.SKIPPED, store.LISTED, store.LATER, store.FAILED)), key=lambda v: v["position"])
+
+
 def report(run: dict, code: int, tried: list[dict], problem: str, seconds: float) -> list[str]:
     numbers = store.counts(run)
     saved, total = numbers["saved"], numbers["total"]
@@ -152,8 +158,7 @@ def report(run: dict, code: int, tried: list[dict], problem: str, seconds: float
                 ("With the backup tool", sum(v.get("source") == "youtube-transcript-api" for v in good)),
                 ("Comments", sum(v.get("comments") or 0 for v in good))]
         lines += [f"  {name:<22}{count:>6,}" for name, count in rows if count]
-    missing = sorted((v for v in run["videos"].values() if not v.get("removed") and v["status"] in
-                      (store.SKIPPED, store.LISTED, store.LATER, store.FAILED)), key=lambda v: v["position"])
+    missing = unsaved(run)
     if missing:
         lines += ["", "  Not saved:"]
         for video in missing[:15]:
@@ -283,7 +288,7 @@ class Json(Plain):
     def begin(self, run: dict, to_do: int, pace) -> None:
         self.pace, self.to_do = pace, to_do
         self.emit("start", run=run["run"], title=run["title"], total=len(run["videos"]), to_do=to_do,
-                  folder=run["folder"], seconds_estimate=round(pace.left))
+                  folder=run["folder"] if run["folder"] != "." else None, seconds_estimate=round(pace.left))
 
     def waiting(self, reason: str, seconds: float) -> None:
         self.emit("wait", reason=reason, seconds=round(seconds))
@@ -295,7 +300,9 @@ class Json(Plain):
                   result="saved" if saved else video["status"], **extra)
 
     def end(self, run: dict, code: int, tried: list[dict], problem: str, log: Path | None) -> None:
-        self.emit("end", run=run["run"], code=code, **store.counts(run), folder=run["folder"],
+        missing = [{"number": v["position"], "id": v["id"], "title": v.get("title"), "result": v["status"], "reason": v.get("reason")}
+                   for v in unsaved(run)]
+        self.emit("end", run=run["run"], code=code, **store.counts(run), missing=missing, folder=run["folder"],
                   **({"message": problem} if code in (1, 4, 5) and problem else {}), log=str(log) if log else None)
 
     def problem(self, code: int, message: str) -> None:

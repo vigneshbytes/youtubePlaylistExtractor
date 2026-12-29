@@ -16,6 +16,7 @@ _SOUND_WORDS = re.compile(
     r"(?: playing| continues)?\)", re.I)
 _TIME = r"[(\[]?(?:\d{1,2}:)?\d{1,3}:[0-5]\d[)\]]?"
 _ANY_TIME = re.compile(rf"(?<![\w:]){_TIME}(?![\w:])(?!\s*(?:am|pm|a\.m|p\.m)\b)", re.I)
+_SAID_TIME = re.compile(rf"(?:\b(?:at|around|about|from|after|till|until|to|by)\s+|@\s*)?{_ANY_TIME.pattern}", re.I)
 _LINE_TIME = re.compile(rf"^\s*[-*•▶►]*\s*{_TIME}(?:\s*[-–—]\s*{_TIME})?\s*[-–—:|.)]*\s*|\s*[-–—:|(]*\s*{_TIME}\s*$")
 _HASHTAG = re.compile(r"(?<![\w&/#])#([^\W\d_][\w-]*)")
 _URL = re.compile(r"https?://\S+|www\.\S+")
@@ -221,7 +222,7 @@ def comments(items: list[dict], limit: int) -> list[str]:
     result: dict[str, str] = {}
     for item in items if limit else ():
         text = one_line(html.unescape(item.get("text") or ""))
-        text = re.sub(r"\s+([,.!?])", r"\1", " ".join(_ANY_TIME.sub(" ", text).split()))
+        text = re.sub(r"\s+([,.!?])", r"\1", " ".join(_SAID_TIME.sub(" ", text).split()))
         words = _URL.sub(" ", text).split()
         letters = sum(c.isalpha() for c in _URL.sub(" ", text))
         dense = len(_NO_SPACES.findall(text))

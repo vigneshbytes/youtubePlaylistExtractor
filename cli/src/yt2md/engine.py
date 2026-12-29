@@ -306,7 +306,7 @@ class Pace:
     def __init__(self, total: int) -> None:
         self.total, self.finished = total, 0
         self.recent: deque[float] = deque(maxlen=10)
-        self._begun = self._active = 0.0
+        self._begun, self._working = 0.0, False
         self._last = time.time()
         self.elapsed = 0.0
 
@@ -319,11 +319,12 @@ class Pace:
 
     def start(self) -> None:
         self.tick()
-        self._begun = self.elapsed
+        self._begun, self._working = self.elapsed, True
 
     def done(self) -> None:
         self.tick()
         self.finished += 1
+        self._working = False
         self.recent.append(self.elapsed - self._begun)
 
     def paused(self) -> None:
@@ -335,7 +336,7 @@ class Pace:
         each = sum(self.recent) / len(self.recent) if self.recent else SECONDS_PER_VIDEO
         if len(self.recent) < 3:
             each = (each * len(self.recent) + SECONDS_PER_VIDEO * (3 - len(self.recent))) / 3
-        current = self.elapsed - self._begun if self.finished < self.total else 0
+        current = self.elapsed - self._begun if self._working else 0
         return max(0.0, each * (self.total - self.finished) - min(current, each))
 
 

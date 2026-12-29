@@ -46,6 +46,7 @@ def test_every_way_a_video_can_be_missing(world):
     end = done.event("end")[0]
     assert {k: end[k] for k in ("saved", "skipped", "listed", "later", "failed", "left", "total")} == \
         {"saved": 3, "skipped": 3, "listed": 1, "later": 1, "failed": 3, "left": 0, "total": 11}
+    assert [(m["number"], m["reason"]) for m in end["missing"]][:3] == [(2, "private"), (3, "members_only"), (4, "deleted")]
     assert "vid00000002" not in world.fetched()  # known to be private, so not asked for
     overview = world.read(render.OVERVIEW)
     assert "- Untitled video (video 2): private" in overview and "SILENT 6 (video 6): has no captions" in overview
@@ -230,6 +231,8 @@ def test_rebuild(world):
     done = world.run("rebuild", str(folder), "--yes", "--comments", "0")
     assert done.code == 0 and "Rebuilt 1 files. Kept 1 that you edited." in done.out and not world.youtube.calls
     assert world.read("001 - Lecture 1.md") == "my own notes" and render.COMMENTS_HEADING not in world.read("002 - Lecture 2.md")
+    world.run("rebuild", str(folder), "--yes")  # the choice about comments is remembered
+    assert render.COMMENTS_HEADING not in world.read("002 - Lecture 2.md")
     assert world.run("rebuild", "/nowhere", "--yes").code == 2
 
 
@@ -237,6 +240,7 @@ def test_large_runs_need_a_clear_yes(world):
     world.playlist(*[f"Lecture {n}" for n in range(1, 206)])
     done = world.run(LINK, *NOW)
     assert done.code == 2 and "--all" in done.event("error")[0]["message"] and not world.fetched()
+    assert not list(world.out.iterdir())  # not even a folder is left
     done = world.run(LINK, *NOW, "--limit", "2")
     assert done.code == 0 and done.event("end")[0]["left"] == 203
     assert world.run(LINK, *NOW, "--all").event("end")[0]["saved"] == 205
@@ -246,6 +250,7 @@ def test_dry_run_saves_nothing(world, tmp_path):
     world.playlist("Lecture 1", "PRIVATE 2", "Lecture 3")
     done = world.run(LINK, *NOW, "--dry-run", "--out", str(tmp_path / "New"))
     assert done.code == 0 and [v["number"] for v in done.event("video")] == [1, 3] and done.event("video")[0]["result"] == "to_do"
+    assert done.event("start")[0]["seconds_estimate"] == 50 and done.event("start")[0]["folder"] is None
     assert not (tmp_path / "New").exists() and not world.files() and not list((world.home / "runs").glob("*"))
 
 

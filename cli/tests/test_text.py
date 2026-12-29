@@ -67,7 +67,7 @@ def test_adverts_are_found_once_most_videos_have_them():
 def test_comments_without_names_links_times_or_noise():
     items = [{"text": t} for t in ("first", "Great explanation of vectors at 3:15, thank you", "https://spam.example buy now", "👍👍👍👍 👍 👍 👍",
                                    "#1 lecture on this whole topic", "Great explanation of vectors at 9:59, thank you", "बहुत अच्छा समझाया सर धन्यवाद")]
-    assert text.comments(items, 20) == ["Great explanation of vectors at, thank you", "No. 1 lecture on this whole topic", "बहुत अच्छा समझाया सर धन्यवाद"]
+    assert text.comments(items, 20) == ["Great explanation of vectors, thank you", "No. 1 lecture on this whole topic", "बहुत अच्छा समझाया सर धन्यवाद"]
     assert len(text.comments(items, 1)) == 1
 
 

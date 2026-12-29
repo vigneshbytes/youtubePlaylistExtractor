@@ -184,6 +184,8 @@ class App:
         written = kept = lost = 0
         overwrite = None
         for run in runs:
+            if self.args.comments is not None:
+                run["comments"] = self.args.comments
             raws = {i: self.store.load_raw(i) for i, v in run["videos"].items() if v["status"] in (store.SAVED, store.FETCHED)}
             shared = text.SharedLines()
             for raw in filter(None, raws.values()):
@@ -202,7 +204,7 @@ class App:
                     if not overwrite:
                         kept += 1
                         continue
-                amount = self.args.comments if self.args.comments is not None else run.get("comments", 20)
+                amount = run.get("comments", 20)
                 try:
                     engine.write_video(run, video, raw, keys, amount)
                 except engine.StorageProblem as error:
@@ -277,6 +279,7 @@ class App:
             if not self.args.out and not self.args.dry_run:
                 self.returning(run, len(set(run["videos"]) - before))
         else:
+            self.refuse_many(sum(not v["reason"] for v in found))  # before a folder is made
             folder = Path("") if self.args.dry_run else self.playlist_folder(listing["title"], playlist_id)
             run = self.store.new("playlist", playlist_id, listing["title"], listing["channel"], folder)
             merge(run, listing)
@@ -378,9 +381,8 @@ class App:
         a = self.args
         queue = store.to_do(run, skipped=a.retry_skipped)
         if len(queue) > MANY and not a.limit and not a.all and not a.dry_run and run.get("confirmed") != "all":
+            self.refuse_many(len(queue))
             time_needed = ui.about(len(queue) * engine.SECONDS_PER_VIDEO)
-            if not self.ui.interactive:
-                raise Problem(2, f"{len(queue)} videos take about {time_needed}. Add --all, or --limit {MANY} to do a part.")
             answer = self.ui.ask(f"{len(queue)} videos, about {time_needed}. 1 = all now, 2 = {MANY} now and the rest later, 3 = cancel [2]: ", "2")
             if answer == "3":
                 return 0
@@ -414,8 +416,16 @@ class App:
             return self.after(run, code, queue, again)
         return code
 
+    def refuse_many(self, amount: int) -> None:
+        """Hours of work never start on a guess. A person is asked instead."""
+        a = self.args
+        if amount > MANY and not (self.ui.interactive or a.limit or a.all or a.dry_run):
+            time_needed = ui.about(amount * engine.SECONDS_PER_VIDEO)
+            raise Problem(2, f"{amount} videos take about {time_needed}. Add --all, or --limit {MANY} to do a part.")
+
     def dry_run(self, run: dict, queue: list[dict]) -> int:
         if self.args.json:
+            self.ui.begin(run, len(queue), engine.Pace(len(queue)))
             for v in queue:
                 self.ui.emit("video", number=v["position"], id=v["id"], title=v.get("title"), result="to_do")
         else:
