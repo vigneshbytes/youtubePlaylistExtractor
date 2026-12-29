@@ -97,12 +97,12 @@ class YouTube:
         }
 
     def _run(self, work, **options):
-        """`work` with a fresh yt-dlp. Returns its result and the warnings."""
+        """`work(yt-dlp, warnings so far)`. Returns its result and all the warnings."""
         import yt_dlp
         listener = _Listener()
         try:
             with yt_dlp.YoutubeDL(self._options(listener, **options)) as ydl:
-                return work(ydl), listener.warnings
+                return work(ydl, listener.warnings), listener.warnings
         except yt_dlp.utils.DownloadError as error:
             raise_for(str(error))
         except (OSError, yt_dlp.utils.YoutubeDLError) as error:
@@ -114,7 +114,7 @@ class YouTube:
         """{title, channel, claimed, videos: [{id, title, reason}]}"""
         url = f"https://www.youtube.com/playlist?list={playlist_id}"
         try:
-            info, warnings = self._run(lambda ydl: ydl.extract_info(url, download=False),
+            info, warnings = self._run(lambda ydl, _: ydl.extract_info(url, download=False),
                                        extract_flat="in_playlist", lazy_playlist=False)
         except Unavailable as error:
             log.info("playlist %s: %s", playlist_id, error)
@@ -141,16 +141,16 @@ class YouTube:
         """Everything but the captions' text. `track` says where that is."""
         problem = {}
 
-        def work(ydl):
+        def work(ydl, warnings):
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False, process=False)
+            if any(classify(w) == "blocked" for w in warnings):
+                return info  # refused already: asking for more would only make it worse
             if info and self.comments:
-                more = info.get("__post_extractor")
                 try:
                     ydl.post_extract(info)
                 except Exception as error:  # comments never decide what happens to a video
                     log.info("comments of %s: %s", video_id, error)
                     problem["comments"] = str(error)
-                    info.pop("__post_extractor", more)
             return info
 
         info, warnings = self._run(
@@ -185,7 +185,7 @@ class YouTube:
         }
 
     def captions(self, track: dict) -> dict:
-        def work(ydl):
+        def work(ydl, _):
             return ydl.urlopen(track["url"]).read().decode("utf-8", "replace")
         body, _ = self._run(work)
         try:

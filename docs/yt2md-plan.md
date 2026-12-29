@@ -1,7 +1,8 @@
 # yt2md: plan
 
-Status: **plan only, nothing built.** Waiting for approval. Every path through the tool
-is in [yt2md-journey.md](yt2md-journey.md).
+Status: **built**, as a preview. This is the plan it was built from, updated where building
+showed something better. The manual is the [README](../README.md), and every path through
+the tool is in [yt2md-journey.md](yt2md-journey.md).
 
 Give it a YouTube playlist or video link. It saves one clean `.md` file per video,
 plus an overview of the playlist, ready to upload to SurfSense or another RAG app.
@@ -123,7 +124,8 @@ passage.** SurfSense's settings for it, against the bundled bge-small:
 The cutting size does not change with the model: SurfSense always measures it with
 bge-small's tokenizer. That tokenizer is made for English, so Hindi and other scripts
 probably fill a passage with fewer words. Paragraphs there are made shorter, to a
-size settled by the layout test.
+size settled by measuring: the longest possible paragraph stays under 400 of the 480 tokens
+in English, Hindi, Tamil, Arabic, Russian, Japanese and Chinese.
 
 A larger model also indexes more slowly, so for hundreds of videos the report suggests
 uploading in parts. The files stay plain Markdown and work with other models too.
@@ -268,7 +270,7 @@ Finished lines scroll above; the bar stays at the bottom.
 | Live now or not yet released | Skipped, picked up on a later run |
 | YouTube Mix (endless) | Refused with an explanation |
 | Watch Later, private playlists | Need a sign-in, so not supported |
-| Same video twice | Fetched once, listed twice |
+| Same video twice | Fetched and listed once |
 | Playlist order changed | Only the overview changes. Files keep their first number |
 | Names Windows forbids, emoji, very long titles | Cleaned and shortened |
 | Hindi and other scripts | Kept as they are, UTF-8 |
@@ -280,11 +282,20 @@ Finished lines scroll above; the bar stays at the bottom.
 
 1. **Without YouTube:** recorded answers for every case above, on Windows, macOS
    and Linux through GitHub Actions.
-2. **Layout test:** cut sample files with SurfSense's own splitting rules and check
-   that no paragraph is broken. Then ask a fixed set of questions of three layouts
-   (as SurfSense saves it today, this plan, this plan with the video title repeated
-   in headings), using Granite 311M with SurfSense's 85 / 15 blend, and keep whichever
-   finds the right passage most often. Include Hindi text and English questions about it.
+2. **Layout test:** files cut and ranked by SurfSense's own rules, with 29 questions about 8
+   lectures, one of them in Hindi. No paragraph was cut in two. How often the right passage
+   was among the first five:
+
+   | Layout | Granite 311M | bge-small |
+   |---|---|---|
+   | A timestamp on every line | 13 | 11 |
+   | SurfSense 2.4.0's own YouTube notes | 21 | 21 |
+   | **yt2md** | **23** | 20 |
+   | yt2md, video title repeated in headings | 21 | 19 |
+
+   So dropping timestamps matters a lot, repeating the title does not help, and the layout
+   stays as planned. The set is small: a difference of one or two means nothing. English
+   questions about the Hindi lecture worked 2 times out of 5, less than hoped.
 3. **Never on the user's computer.** Installers and the tool are tested only on GitHub's
    clean, temporary Windows, macOS and Linux machines.
 4. **Real YouTube:** a few videos tried from the cloud, which YouTube often blocks. What
@@ -293,8 +304,7 @@ Finished lines scroll above; the bar stays at the bottom.
 
 ## 9. Installing and the README
 
-The proposed README is in [readme-draft.md](readme-draft.md). It replaces the current
-one only when the commands in it work.
+The [README](../README.md) is the complete manual. A test compares it with the code.
 
 **Two installers, at the root of the repository** so the website serves them at a short
 address: `install.ps1` for Windows, `install.sh` for macOS and Linux.
@@ -320,7 +330,7 @@ again repairs or updates.
 | A download cut off half way runs half a script | The whole script is one function, called on its last line |
 | Links with `&` and `?` break when typed unquoted | The guided start never needs quotes; the README shows them everywhere else |
 | Old Windows PowerShell and secure connections | TLS 1.2 is switched on first |
-| Fish and others keep PATH elsewhere | uv's own PATH setup is used |
+| Shells keep PATH in different files | yt2md writes to those of every shell the computer has. uv's own setup guesses one, and gave up on Linux test machines |
 | Windows on ARM | Uses the 64-bit Intel build, as Deno has no ARM package for Windows there |
 | Alpine Linux, 32-bit systems | Not supported at first: says so before installing anything |
 | Run as administrator or root | Warns that it is not needed |

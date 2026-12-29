@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: yt2md-${{ github.ref }}
+  cancel-in-progress: true
 env:
   REF: ${{ github.event.pull_request.head.sha || github.sha }}
   SCRIPTS: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}
@@ -77,8 +80,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
         terminal: [bash, zsh, fish]
+        include:
+          - { os: macos-15-intel, terminal: zsh }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

@@ -636,6 +636,9 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
         code = 130
         app.ui.close()
         app.ui.say("\nStopped. Finished videos are saved.")
+    except BrokenPipeError:  # whatever read the output has gone; progress is saved
+        code = 130
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
     except Exception as error:
         log.error("%s", traceback.format_exc())
         where = f" Details are in {paths.short(app.log_file)}." if app.log_file else ""

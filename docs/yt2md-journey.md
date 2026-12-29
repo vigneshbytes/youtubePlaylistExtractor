@@ -1,6 +1,6 @@
 # yt2md: the whole user journey
 
-Status: **plan only, nothing built.** Companion to [yt2md-plan.md](yt2md-plan.md).
+Status: **built.** Companion to [yt2md-plan.md](yt2md-plan.md).
 
 Every path a person can take, what goes wrong on it, and where they end up. Three
 rules hold everywhere:
@@ -178,7 +178,7 @@ the report says so.
 | End state | Tried again on the next run? |
 |---|---|
 | Saved | No |
-| Skipped (private, deleted, members only, age-restricted) | Only when asked |
+| Skipped (private, deleted, members only, age-restricted) | Only with `--retry-skipped` |
 | Listed (no captions) | Yes, after 7 days: automatic ones may arrive later |
 | Later (live, not out yet) | Yes |
 | Failed | Yes |
@@ -190,7 +190,7 @@ the report says so.
 | One request fails | 3 tries, waiting 2, 4 and 8 seconds |
 | Internet lost | Bar turns to "Waiting for the internet". Checks every 15 s for 30 min, then pauses the run |
 | YouTube refuses us | Countdown of 10 minutes, one more try, then stops: "Try again in a few hours with `yt2md resume`" |
-| 5 videos in a row fail the same unknown way | Stops: probably a change at YouTube. Offers to update and continue. If it still fails after updating, ends with a link to report it |
+| 5 videos in a row fail the same unknown way | Stops with code 1: probably a change at YouTube. Offers to update and continue. If it still fails after updating, ends with a link to report it |
 | Disk full | Pauses before writing. Free space, then Enter |
 | Folder or drive gone | Pauses. Reconnect and Enter, or choose another folder |
 | File open in another program | Tries again at the end of the run |
@@ -263,6 +263,7 @@ computer uses the same tool with `--yes --json`, as the README's reference descr
 |---|---|
 | Which folder | Downloads, or `--out` |
 | Continue an unfinished run of the same link | Yes |
+| Its folder is gone | Writes the files again from saved data |
 | Folder name already taken by something else | Uses the name with (2) |
 | Overwrite an edited file | No |
 | Update an old yt-dlp | No, only reports it |
@@ -283,8 +284,7 @@ The last two stop on purpose: a wrong guess could start hours of work.
    SurfSense adds the 6 and the new overview only.
 5. **Broken by YouTube.** 5 failures in a row; update offered; Enter; the same run carries on.
 
-Each of these, and every table row above that does not need the real YouTube, becomes an
-automated test.
+These, and most table rows above, are automated tests in `cli/tests`.
 
 ## 13. Gaps this walk-through found in the plan
 
