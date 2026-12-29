@@ -5,39 +5,94 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- The page itself may only talk to YouTube: no other host, no external scripts. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://www.youtube.com https://youtube.googleapis.com; frame-src https://www.youtube.com">
+<meta name="description" content="Paste a YouTube playlist link, get every video link in order.">
+<link rel="preconnect" href="https://www.youtube.com">
 <title>YouTube Playlist Link Extractor</title>
 <style>
-:root { color-scheme: light dark; }
-body { max-width: 800px; margin: 0 auto; padding: 24px 16px; font: 16px/1.5 system-ui, sans-serif; }
-input[type="text"], input[type="password"] { box-sizing: border-box; width: 100%; padding: 8px; font: inherit; }
-button { padding: 8px 14px; font: inherit; }
-form > * { margin: 0 0 12px; }
-li { overflow-wrap: anywhere; }
-iframe { display: block; border: 0; }
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfcfb, #121514);
+  --field: light-dark(#fff, #1a1e1c);
+  --ink: light-dark(#17201c, #e6ebe8);
+  --soft: light-dark(#5b6862, #96a29c);
+  --line: light-dark(#d9e0dc, #2c3330);
+  --accent: light-dark(#0b6b50, #63d2ab);
+  --on-accent: light-dark(#fff, #06241a);
+  --error: light-dark(#a92b1d, #ff9a8c);
+}
+* { box-sizing: border-box; }
+body { max-width: 760px; min-height: 100vh; margin: 0 auto; padding: 40px 20px 80px; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+[hidden] { display: none !important; }
+h1 { margin: 0 0 20px; font-size: 1.5rem; line-height: 1.25; letter-spacing: -.01em; }
+label, .soft { color: var(--soft); }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+input[type="text"], input[type="password"] { width: 100%; min-width: 0; height: 48px; padding: 0 14px; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 8px; }
+input:focus-visible { outline-offset: -1px; }
+input::placeholder { color: var(--soft); opacity: 1; }
+button { height: 48px; padding: 0 20px; font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); border: 0; border-radius: 8px; cursor: pointer; }
+button:active { opacity: .8; }
+button.text { height: auto; padding: 0; color: var(--accent); background: none; text-decoration: underline; }
+
+.row { display: flex; gap: 8px; margin-top: 6px; }
+details { margin-top: 12px; font-size: .875rem; }
+summary { width: fit-content; color: var(--soft); cursor: pointer; }
+details input[type="password"] { height: 40px; margin: 4px 0 8px; }
+details > div { padding-top: 10px; }
+
+#status { margin: 20px 0 0; }
+#status:empty { display: none; }
+#status.error { color: var(--error); }
+
+.bar { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar h2 { margin: 0; font-size: 1rem; }
+.bar .soft { font-weight: 400; }
+.bar button { height: 40px; min-width: 150px; }
+
+ol { margin: 0; padding: 0; list-style: none; counter-reset: n; }
+li { counter-increment: n; }
+li a { display: flex; gap: 14px; padding: 9px 0; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+li a::before { content: counter(n); flex: 0 0 2.2em; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+li a:visited, li a.pending { color: var(--soft); }
+li a:focus-visible { outline-offset: -2px; }
+@media (hover: hover) { li a:hover { color: var(--accent); } button:hover { filter: brightness(1.08); } }
+
+/* Row-shaped placeholder, so results replace it without the page jumping. */
+#skeleton { height: 420px; margin-top: 81px; background: repeating-linear-gradient(var(--line) 0 1px, transparent 1px 16px, var(--line) 16px 27px, transparent 27px 43px); opacity: .6; mask: linear-gradient(#000, transparent); }
+/* YouTube's player has to be on screen to work within its rules; keep it out of the way. */
+#player iframe { position: fixed; right: 16px; bottom: 16px; border: 0; border-radius: 8px; }
 </style>
 </head>
 <body>
-<h1>YouTube Playlist Link Extractor</h1>
-<form id="form">
-  <div>
-    <label for="playlist">Playlist URL or ID</label>
-    <input id="playlist" type="text" required autocomplete="off" placeholder="https://www.youtube.com/playlist?list=PL…">
-  </div>
-  <details>
-    <summary>More than 200 videos? Add an API key (optional)</summary>
-    <label for="key">YouTube Data API key, sent only to Google</label>
-    <input id="key" type="password" autocomplete="current-password">
-    <div><input id="remember" type="checkbox"> <label for="remember">Remember key in this browser</label></div>
-  </details>
-  <button id="submit" type="submit">Extract video links</button>
-</form>
-<p id="status" role="status"></p>
-<div id="player"></div>
-<section id="results" aria-labelledby="count" hidden>
-  <h2 id="count">Videos</h2>
-  <button id="copy" type="button">Copy all links</button>
-  <ol id="list"></ol>
-</section>
+<main>
+  <h1>YouTube Playlist Link Extractor</h1>
+  <form id="form" novalidate>
+    <label for="playlist">Paste a playlist link to get every video link in order</label>
+    <div class="row">
+      <input id="playlist" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus placeholder="youtube.com/playlist?list=…">
+      <button type="submit">Extract</button>
+    </div>
+    <details id="options">
+      <summary>More than 200 videos? Use an API key</summary>
+      <div>
+        <label for="key">YouTube Data API key, sent only to Google (<a href="https://developers.google.com/youtube/v3/getting-started">get one</a>)</label>
+        <input id="key" type="password" autocomplete="current-password">
+        <input id="remember" type="checkbox"> <label for="remember">Remember in this browser</label>
+      </div>
+    </details>
+  </form>
+  <p id="status" role="status"></p>
+  <div id="skeleton" hidden></div>
+  <section id="results" aria-labelledby="count" hidden>
+    <div class="bar">
+      <h2><span id="count">Videos</span> <span id="progress" class="soft"></span></h2>
+      <button id="copy" type="button" aria-live="polite">Copy all links</button>
+    </div>
+    <ol id="list"></ol>
+  </section>
+  <div id="player"></div>
+</main>
 
 <script>
 const YT = 'https://www.youtube.com';
@@ -47,6 +102,7 @@ const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const watchUrl = id => `${YT}/watch?v=${id}`;
 let links = [];
+let current; // AbortController of the running extraction
 
 // Storage can be blocked; everything still works without it.
 const store = {
@@ -56,40 +112,40 @@ const store = {
 
 function parsePlaylistId(text) {
   const value = text.trim();
-  const match = value.match(/[?&]list=([\w-]+)/);
+  const match = value.match(/[?&#]list=([\w-]+)/);
   if (match) return match[1];
   return /^[\w-]{10,}$/.test(value) ? value : '';
 }
 
 // Keyless source: YouTube's own embedded player, driven by the same messages its
 // IFrame API script sends, so no external script is loaded.
-function idsFromPlayer(listId) {
+function idsFromPlayer(listId, signal) {
   return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe');
-    let ids = null;
     const send = () => frame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT);
-    const poll = setInterval(send, 300);
+    const poll = setInterval(send, 100);
     const finish = (settle, value) => {
       clearInterval(poll);
       clearTimeout(timer);
       removeEventListener('message', onMessage);
+      signal.removeEventListener('abort', onAbort);
       frame.remove();
       settle(value);
     };
     const timer = setTimeout(() => finish(reject, new Error('YouTube’s player did not answer. An ad or privacy blocker may be blocking it; allow youtube.com here, or add an API key.')), 15000);
+    const onAbort = () => finish(reject, signal.reason);
     const onMessage = event => {
       if (event.source !== frame.contentWindow || event.origin !== YT) return;
       let data;
       try { data = JSON.parse(event.data); } catch { return; }
       if (data.info?.playlist?.length) {
-        // Take the latest list after a short pause, in case it arrives in steps.
-        if (!ids) setTimeout(() => finish(resolve, ids), 400);
-        ids = data.info.playlist;
-      } else if (data.event === 'onError' && !ids) {
+        finish(resolve, data.info.playlist);
+      } else if (data.event === 'onError') {
         finish(reject, new Error('YouTube would not open this playlist. It may be private, deleted or mistyped.'));
       }
     };
     addEventListener('message', onMessage);
+    signal.addEventListener('abort', onAbort);
     frame.title = 'YouTube player';
     frame.width = frame.height = 200;
     frame.referrerPolicy = 'strict-origin-when-cross-origin'; // the player refuses to load without a referrer
@@ -99,12 +155,12 @@ function idsFromPlayer(listId) {
 }
 
 // Optional source with no 200-video limit: the official Data API with the visitor's key.
-async function videosFromApi(listId, key) {
+async function videosFromApi(listId, key, signal) {
   const videos = [];
   let pageToken = '';
   do {
     const params = new URLSearchParams({ part: 'snippet', maxResults: 50, playlistId: listId, ...(pageToken && { pageToken }) });
-    const res = await fetch(`${API}?${params}`, { headers: { 'X-Goog-Api-Key': key } });
+    const res = await fetch(`${API}?${params}`, { signal, headers: { 'X-Goog-Api-Key': key } });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error?.message?.replace(/<[^>]*>/g, '') || `HTTP ${res.status}`);
     for (const { snippet } of body.items) videos.push({ id: snippet.resourceId.videoId, title: snippet.title });
@@ -116,7 +172,7 @@ async function videosFromApi(listId, key) {
 
 // Titles come from YouTube's public oEmbed endpoint, one request per video. To stay
 // welcome: few at a time, cached, and all workers back off together when throttled.
-async function fillTitles(videos, onTitle) {
+async function fillTitles(videos, signal, onTitle) {
   let cache = {};
   try { cache = JSON.parse(store.get('ytpe.titles')) || {}; } catch { /* start fresh */ }
   const queue = videos.filter(video => {
@@ -127,11 +183,12 @@ async function fillTitles(videos, onTitle) {
   let resumeAt = 0, strikes = 0, missing = 0;
 
   async function worker() {
-    for (let video; (video = queue.shift());) {
+    for (let video; !signal.aborted && (video = queue.shift());) {
       while (Date.now() < resumeAt) await sleep(resumeAt - Date.now());
       if (strikes >= 5) { missing++; continue; } // still throttled: stop asking
       const started = Date.now();
-      const res = await fetch(`${YT}/oembed?${new URLSearchParams({ format: 'json', url: watchUrl(video.id) })}`).catch(() => null);
+      const res = await fetch(`${YT}/oembed?${new URLSearchParams({ format: 'json', url: watchUrl(video.id) })}`, { signal }).catch(() => null);
+      if (signal.aborted) return;
       if (res?.ok) {
         const title = (await res.json().catch(() => ({}))).title;
         strikes = 0;
@@ -161,67 +218,113 @@ function render(videos) {
     video.link.href = watchUrl(video.id);
     video.link.target = '_blank';
     video.link.rel = 'noopener';
-    video.link.textContent = video.title || watchUrl(video.id);
+    video.link.textContent = video.title || `youtube.com/watch?v=${video.id}`;
+    video.link.classList.toggle('pending', !video.title);
     item.append(video.link);
     return item;
   }));
+  $('skeleton').hidden = true;
   $('results').hidden = false;
 }
 
-function setStatus(text) { $('status').textContent = text; }
+function setStatus(text, isError = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isError);
+}
 
-async function extract(listId, key) {
+async function extract(listId, key, signal) {
   const notes = [];
   if (key) {
     try {
-      const videos = await videosFromApi(listId, key);
+      const videos = await videosFromApi(listId, key, signal);
       render(videos);
       return setStatus('');
     } catch (error) {
+      signal.throwIfAborted();
       notes.push(`The API key did not work (${error.message}), so this used the player instead.`);
     }
   }
-  const videos = (await idsFromPlayer(listId)).map(id => ({ id }));
+  const videos = (await idsFromPlayer(listId, signal)).map(id => ({ id }));
   render(videos); // links are usable now; titles follow
-  if (videos.length >= PLAYER_LIMIT) notes.push(`Only the first ${PLAYER_LIMIT} videos can be listed without an API key.`);
-  setStatus(['Loading titles…', ...notes].join(' '));
-  const { missing, throttled } = await fillTitles(videos, (video, title) => { video.link.textContent = title; });
+  const capped = videos.length >= PLAYER_LIMIT;
+  if (capped) notes.push(`These are the first ${PLAYER_LIMIT} videos. If the playlist is longer, you need an API key for the rest.`);
+  const showNotes = () => {
+    setStatus(notes.join(' '));
+    if (capped) $('status').append(' ', addKey);
+  };
+  showNotes();
+
+  let done = 0;
+  const { missing, throttled } = await fillTitles(videos, signal, (video, title) => {
+    if (signal.aborted) return;
+    video.link.textContent = title;
+    video.link.classList.remove('pending');
+    $('progress').textContent = `· titles ${++done}/${videos.length}`;
+  });
+  signal.throwIfAborted();
+  $('progress').textContent = '';
   if (throttled) notes.push(`YouTube is limiting title lookups; ${missing} missing. The links are complete. Extract again later to fill in the rest.`);
   else if (missing) notes.push(`${missing} title${missing === 1 ? ' is' : 's are'} unavailable (private, deleted or not embeddable).`);
-  setStatus(notes.join(' '));
+  if (throttled || missing) showNotes();
 }
+
+const addKey = Object.assign(document.createElement('button'), { type: 'button', className: 'text', textContent: 'Add a key' });
+addKey.addEventListener('click', () => {
+  $('options').open = true;
+  $('key').focus();
+});
 
 $('form').addEventListener('submit', async event => {
   event.preventDefault();
+  current?.abort(); // a new playlist replaces one still loading
+  const { signal } = current = new AbortController();
   const listId = parsePlaylistId($('playlist').value);
-  if (!listId) return setStatus('That does not look like a playlist link. It should contain “list=”.');
-  if (location.protocol === 'file:' && !$('key').value.trim()) return setStatus('YouTube’s player does not work from a file on disk. Open this page from a web address, or add an API key.');
   const key = $('key').value.trim();
+  $('results').hidden = $('skeleton').hidden = true;
+  $('progress').textContent = '';
+  if (!listId) return setStatus('Paste a playlist link. It should contain “list=”.', true);
+  if (location.protocol === 'file:' && !key) return setStatus('YouTube’s player does not work from a file on disk. Open this page from a web address, or add an API key.', true);
+
   store.set('ytpe.key', $('remember').checked ? key : '');
-  $('submit').disabled = true;
-  $('results').hidden = true;
-  setStatus('Loading playlist…');
+  history.replaceState(null, '', `#list=${listId}`); // reload or share to get the same list
+  setStatus('');
+  $('skeleton').hidden = false;
   try {
-    await extract(listId, key);
+    await extract(listId, key, signal);
   } catch (error) {
-    setStatus(error.message);
-  } finally {
-    $('submit').disabled = false;
+    if (signal.aborted) return;
+    $('skeleton').hidden = true;
+    setStatus(error.message, true);
   }
 });
+
+// Pasting a playlist link is enough; no need to press the button.
+$('playlist').addEventListener('paste', () => setTimeout(() => {
+  if (parsePlaylistId($('playlist').value)) $('form').requestSubmit();
+}));
+$('playlist').addEventListener('focus', () => $('playlist').select());
 
 $('copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(links.join('\n'));
-    $('copy').textContent = 'Copied';
+    $('copy').textContent = `Copied ${links.length}`;
   } catch {
-    $('copy').textContent = 'Copy blocked by the browser';
+    $('copy').textContent = 'Copy was blocked';
   }
   setTimeout(() => { $('copy').textContent = 'Copy all links'; }, 2000);
 });
 
 $('key').value = store.get('ytpe.key');
 $('remember').checked = Boolean($('key').value);
+
+function openFromAddress() {
+  const listId = parsePlaylistId(location.hash);
+  if (!listId) return;
+  $('playlist').value = `${YT}/playlist?list=${listId}`;
+  $('form').requestSubmit();
+}
+addEventListener('hashchange', openFromAddress);
+openFromAddress();
 </script>
 </body>
 </html>
