@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="List and export every video in a YouTube playlist.">
+<title>YouTube Playlist Extractor</title>
+<style>
+:root { color-scheme: light dark; --bg: #f7f7f5; --card: #fff; --ink: #1c1c1a; --soft: #62625c; --line: #dcdcd5; --accent: #b3261e; --on-accent: #fff; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161615; --card: #20201e; --ink: #ecece6; --soft: #a5a59c; --line: #3a3a36; --accent: #ff8a80; --on-accent: #2b0906; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 40px 16px; }
+h1 { margin: 0 0 4px; font-size: 1.75rem; line-height: 1.2; }
+h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
+p { margin: 0; }
+.soft { color: var(--soft); }
+form { display: grid; gap: 16px; margin: 24px 0 16px; padding: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.field { display: grid; gap: 4px; }
+.field label { font-weight: 600; }
+input[type="text"], input[type="password"] { width: 100%; padding: 10px 12px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+button { padding: 10px 16px; font: inherit; font-weight: 600; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+button.primary { justify-self: start; color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+button:disabled { opacity: .6; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: inherit; }
+#status { min-height: 1.5em; }
+#status.error { color: var(--accent); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+ol { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+li { display: grid; grid-template-columns: 2.5em 96px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+li img { display: block; width: 96px; height: 54px; object-fit: cover; background: var(--line); border-radius: 4px; }
+li .title { overflow-wrap: anywhere; }
+.num { color: var(--soft); font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) {
+  li { grid-template-columns: 72px minmax(0, 1fr) auto; }
+  li .index { display: none; }
+  li img { width: 72px; height: 41px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>YouTube Playlist Extractor</h1>
+  <p class="soft">List every video in a public or unlisted playlist, then export it.</p>
+
+  <form id="form">
+    <div class="field">
+      <label for="playlist">Playlist link or ID</label>
+      <input id="playlist" type="text" required autocomplete="off" placeholder="https://www.youtube.com/playlist?list=…">
+    </div>
+    <div class="field">
+      <label for="key">YouTube Data API key</label>
+      <input id="key" type="password" required autocomplete="current-password">
+      <p class="soft">Sent only to Google. <a href="https://developers.google.com/youtube/v3/getting-started">How to get a key</a></p>
+      <div><input id="remember" type="checkbox"> <label for="remember">Remember key in this browser</label></div>
+    </div>
+    <button class="primary" id="submit" type="submit">Extract</button>
+  </form>
+
+  <p id="status" role="status"></p>
+
+  <section id="results" aria-labelledby="name" hidden>
+    <h2 id="name">Playlist</h2>
+    <p class="soft" id="summary"></p>
+    <div class="actions">
+      <button type="button" id="csv">Download CSV</button>
+      <button type="button" id="json">Download JSON</button>
+      <button type="button" id="copy">Copy links</button>
+    </div>
+    <ol id="list"></ol>
+  </section>
+</main>
+
+<script>
+const API = 'https://youtube.googleapis.com/youtube/v3/';
+const STORE = 'ytpe.key';
+const $ = id => document.getElementById(id);
+let videos = [];
+let playlistId = '';
+
+// Storage can be blocked (private windows, strict settings); the app works without it.
+const store = {
+  get() { try { return localStorage.getItem(STORE) || ''; } catch { return ''; } },
+  set(value) { try { value ? localStorage.setItem(STORE, value) : localStorage.removeItem(STORE); } catch { /* ignore */ } },
+};
+
+function parsePlaylistId(text) {
+  const value = text.trim();
+  const match = value.match(/[?&]list=([\w-]+)/);
+  if (match) return match[1];
+  return /^[\w-]{10,}$/.test(value) ? value : '';
+}
+
+async function call(resource, params, key) {
+  const res = await fetch(API + resource + '?' + new URLSearchParams(params), {
+    headers: { 'X-Goog-Api-Key': key },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error?.message?.replace(/<[^>]*>/g, '') || `YouTube returned HTTP ${res.status}.`);
+  return body;
+}
+
+// ISO 8601 duration, e.g. P1DT2H3M4S
+function toSeconds(iso) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso || '');
+  if (!m) return null;
+  const [d, h, min, s] = m.slice(1).map(n => Number(n || 0));
+  return d * 86400 + h * 3600 + min * 60 + s;
+}
+
+function clock(total) {
+  if (total === null) return '–';
+  const h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = String(total % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+async function extract(id, key, onProgress) {
+  const playlist = (await call('playlists', { part: 'snippet', id }, key)).items?.[0];
+  if (!playlist) throw new Error('Playlist not found. It may be private, deleted, or mistyped.');
+
+  const items = [];
+  let pageToken = '';
+  do {
+    const page = await call('playlistItems', {
+      part: 'snippet,contentDetails', playlistId: id, maxResults: 50, ...(pageToken && { pageToken }),
+    }, key);
+    items.push(...page.items);
+    onProgress(items.length, page.pageInfo?.totalResults);
+    pageToken = page.nextPageToken || '';
+  } while (pageToken);
+
+  const durations = new Map();
+  const ids = [...new Set(items.map(item => item.contentDetails.videoId))];
+  for (let i = 0; i < ids.length; i += 50) {
+    const page = await call('videos', { part: 'contentDetails', id: ids.slice(i, i + 50).join(','), maxResults: 50 }, key);
+    for (const video of page.items) durations.set(video.id, toSeconds(video.contentDetails.duration));
+  }
+
+  return {
+    title: playlist.snippet.title,
+    channel: playlist.snippet.channelTitle,
+    videos: items.map(({ snippet, contentDetails }, i) => ({
+      position: i + 1,
+      title: snippet.title,
+      channel: snippet.videoOwnerChannelTitle || '',
+      durationSeconds: durations.get(contentDetails.videoId) ?? null,
+      publishedAt: contentDetails.videoPublishedAt || '',
+      videoId: contentDetails.videoId,
+      url: `https://www.youtube.com/watch?v=${contentDetails.videoId}`,
+      thumbnail: snippet.thumbnails?.medium?.url || snippet.thumbnails?.default?.url || '',
+    })),
+  };
+}
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function render(result) {
+  videos = result.videos;
+  const total = videos.reduce((sum, v) => sum + (v.durationSeconds || 0), 0);
+  $('name').textContent = result.title;
+  $('summary').textContent = `${result.channel} · ${videos.length} video${videos.length === 1 ? '' : 's'} · ${clock(total)} total`;
+  $('list').replaceChildren(...videos.map(v => el('li', {},
+    el('span', { className: 'num index', textContent: v.position }),
+    v.thumbnail ? el('img', { src: v.thumbnail, alt: '', loading: 'lazy' }) : el('span'),
+    el('div', { className: 'title' },
+      el('a', { href: v.url, textContent: v.title }),
+      el('div', { className: 'soft', textContent: v.channel })),
+    el('span', { className: 'num', textContent: clock(v.durationSeconds) }))));
+  $('results').hidden = false;
+}
+
+function csvCell(value) {
+  let text = String(value ?? '');
+  // Titles are untrusted: stop spreadsheets from running them as formulas.
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function toCsv(rows) {
+  const columns = ['position', 'title', 'channel', 'durationSeconds', 'publishedAt', 'videoId', 'url'];
+  // videoId may start with "-"; quote it raw so the ID stays usable.
+  const cell = (row, c) => c === 'videoId' ? `"${row[c]}"` : csvCell(row[c]);
+  return '\ufeff' + [columns.join(','), ...rows.map(row => columns.map(c => cell(row, c)).join(','))].join('\r\n');
+}
+
+function download(name, type, text) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function setStatus(text, isError = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isError);
+}
+
+$('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const id = parsePlaylistId($('playlist').value);
+  const key = $('key').value.trim();
+  if (!id) return setStatus('That does not look like a playlist link. It should contain "list=".', true);
+
+  store.set($('remember').checked ? key : '');
+  $('submit').disabled = true;
+  $('results').hidden = true;
+  setStatus('Loading playlist…');
+  try {
+    const result = await extract(id, key, (n, total) => setStatus(`Loaded ${n} of ${total ?? '?'} videos…`));
+    playlistId = id;
+    render(result);
+    setStatus('');
+  } catch (error) {
+    setStatus(error instanceof TypeError ? 'Could not reach YouTube. Check your connection and try again.' : error.message, true);
+  } finally {
+    $('submit').disabled = false;
+  }
+});
+
+$('csv').addEventListener('click', () => download(`${playlistId}.csv`, 'text/csv', toCsv(videos)));
+$('json').addEventListener('click', () => download(`${playlistId}.json`, 'application/json', JSON.stringify(videos, null, 2)));
+$('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(videos.map(v => v.url).join('\n'));
+    setStatus('Links copied.');
+  } catch {
+    setStatus('The browser blocked copying. Download the CSV instead.', true);
+  }
+});
+
+$('key').value = store.get();
+$('remember').checked = Boolean($('key').value);
+</script>
+</body>
+</html>
