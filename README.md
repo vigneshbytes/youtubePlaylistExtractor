@@ -422,7 +422,7 @@ so ask in the language of the lecture.
 
 ## 7. What is tested and what is not
 
-Tested means: on GitHub's clean temporary computers, never by a person at their own.
+Tested means: by automatic checks on clean, temporary cloud computers, never yet by a person at their own.
 
 | System | What was tested | How sure |
 |---|---|---|
@@ -441,7 +441,8 @@ Tested means: on GitHub's clean temporary computers, never by a person at their 
 partly seen:
 
 - **Seen working:** listing playlists, and one whole video (19 minutes, 12 chapters, captions by a
-  person, 20 comments). Also stopping properly when YouTube refuses.
+  person, 20 comments). When YouTube refused the next video, yt2md waited its 10 minutes and YouTube
+  answered again. When it still refuses after that, yt2md stops and keeps its place.
 - **Not yet seen:** automatic captions, the backup tool, and several videos one after another. They
   are tested with data of the same form only.
 - **Not tried by a person on any system:** double-clicking the shortcuts, Ctrl + C on Windows, and
