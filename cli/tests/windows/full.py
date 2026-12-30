@@ -775,13 +775,13 @@ def finish() -> None:
             until(lambda: not set(temp.glob("yt2md-remove-*.cmd")) - before, 120)
             assert not shortcuts() and not in_path() and sorted(p.name for p in HOME.glob("*") if p.name not in ("runs", "raw")) == [], f"uninstall left {looks_like_older()}"
         take_away()  # the saved progress of the test, which uninstall keeps
+        state(installed=False)
         path = user_path()
         assert [path[0], path[1]] == state()["path"], "PATH is not as it was"
         before = {k: set(v) for k, v in state()["places"].items()}
         left = {k: sorted(n for n in names - before.get(k, set()) if OURS.search(n) and not n.startswith(("yt2md-old-data", "yt2md-test"))) for k, names in ((str(k), v) for k, v in places().items())}
         left = {k: v for k, v in left.items() if v}
         assert not left, f"left behind: {left}"
-        state(installed=False)
         note("the tool, its folder, both shortcuts and the PATH entry are gone, nothing of it is running, and no other traces were found")
 
     if state().get("installed"):
