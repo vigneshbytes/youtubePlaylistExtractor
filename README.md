@@ -218,6 +218,7 @@ Run `yt2md doctor` first. It fixes most problems.
 | Many videos fail at once | `yt2md update`. YouTube changed something and yt-dlp has a fix |
 | Cannot write to this folder | Choose another folder, such as Downloads |
 | No captions | The video has none, so there is nothing to save. It is listed in the overview |
+| yt2md is open | Close its window, then paste the install line again |
 | The installer is blocked | Your antivirus or workplace blocks it. Ask whoever manages the computer |
 | No internet, but the browser works | Turn off the VPN, or try another network |
 
@@ -441,14 +442,14 @@ Tested means: by automatic checks on clean, temporary cloud computers, never yet
 
 | System | What was tested | How sure |
 |---|---|---|
+| **Windows 11** on ARM chips | All of the tool's tests in a real console. Then a person's whole path: the install line in Command Prompt and PowerShell, with scripts forbidden as on a new computer, questions, the desktop shortcut, updating, removing, and nothing left behind | Best tested |
+| **Windows Server 2025** on Intel and AMD chips, a close relative of Windows 11 | The same, also a full disk and a drive pulled out | Best tested |
 | **Ubuntu 26.04** | Installing from bash, zsh and fish, updating, removing, and all of the tool's tests | Best tested |
 | **macOS 26** on Apple chips | The same | Best tested |
 | **Ubuntu 24.04** | Installing on an ARM computer from bash, zsh and fish, updating, removing. All of the tool's tests, on an Intel one | Very well tested |
-| **Windows 11** on ARM chips | Installing from Command Prompt, PowerShell 5.1 and PowerShell 7, updating, removing | Installing is well tested |
-| **Windows Server 2025**, a close relative of Windows 11 | The same, and the tool's tests except those that type answers and press Ctrl + C | Well tested, except those |
 | **macOS 15** on Intel chips | Installing from zsh, updating, removing | Installing is well tested |
 | **Debian 12, Fedora 45** | Installing, and `yt2md doctor` | Installing works |
-| **Windows 11** on Intel and AMD chips, as most PCs have | Not itself, only through the relative above | Expected to work |
+| **Windows 11** on Intel and AMD chips, as most PCs have | Not itself, only through the two above | Expected to work |
 | **Windows 10**, older macOS, other Linux, Linux inside Windows (WSL) | Nothing | Should work, but unknown |
 | Alpine and other musl Linux, 32-bit computers, Windows 10 on ARM, phones and tablets | | Does not work |
 
@@ -456,12 +457,15 @@ Tested means: by automatic checks on clean, temporary cloud computers, never yet
 partly seen:
 
 - **Seen working:** listing playlists, and one whole video (19 minutes, 12 chapters, captions by a
-  person, 20 comments). When YouTube refused the next video, yt2md waited its 10 minutes and YouTube
+  person, comments). When YouTube refused the next video, yt2md waited its 10 minutes and YouTube
   answered again. When it still refuses after that, yt2md stops and keeps its place.
-- **Not yet seen:** automatic captions, the backup tool, and several videos one after another. They
-  are tested with data of the same form only.
-- **Not tried by a person on any system:** double-clicking the shortcuts, Ctrl + C on Windows, and
-  runs of hundreds of videos.
+- **Not yet seen:** automatic captions, the backup tool, replies to comments, and several videos one
+  after another. They are tested with data of the same form only.
+- **Not tried:** antivirus programs other than Windows' own, Smart App Control, and runs of hundreds of
+  real videos.
+
+On a Windows computer of your own, [`run.ps1`](cli/tests/windows/run.ps1) does all of this once, with real
+videos, and removes every trace of itself afterwards.
 
 If your first run fails, that is worth [an issue](https://github.com/vigneshbytes/youtubePlaylistExtractor/issues),
 with the last lines of the newest file in `logs/`. The log leaves out your user name and internet address.

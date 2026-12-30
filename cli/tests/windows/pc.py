@@ -184,7 +184,7 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
     with step("What this computer is") as note:
         note(powershell("$o = Get-CimInstance Win32_OperatingSystem; \"$($o.Caption) $($o.Version) $env:PROCESSOR_ARCHITECTURE\""))
         note(f"administrator: {bool(ctypes.windll.shell32.IsUserAnAdmin())}, scripts allowed: {powershell('Get-ExecutionPolicy')}")
-        note("antivirus: " + powershell("$d = Get-MpComputerStatus -ErrorAction SilentlyContinue; \"Defender watching: $($d.RealTimeProtectionEnabled), Smart App Control: $($d.SmartAppControlState)\""))
+        note("antivirus: " + powershell("$d = Get-MpComputerStatus -ErrorAction SilentlyContinue; \"Defender watching: $($d.RealTimeProtectionEnabled), Smart App Control: $($d.SmartAppControlState), other: $((Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue).displayName -join ', '), folders it skips: $((Get-MpPreference -ErrorAction SilentlyContinue).ExclusionPath -join ', ')\""))
         note(f"Python before: {powershell('(Get-Command python -ErrorAction SilentlyContinue).Source') or 'none'}")
 
     with step("Installing and removing where the folder's name has ë and Hindi, as some user names do"):
