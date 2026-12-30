@@ -23,10 +23,17 @@ function Install-Yt2md {
   }
 
   $folder = if ($env:YT2MD_HOME) { $env:YT2MD_HOME } else { Join-Path $env:LOCALAPPDATA 'yt2md' }
+  # Uninstalling empties this folder. So it must not be one that somebody already uses for other things.
+  if ($env:YT2MD_HOME -and (Test-Path $folder) -and -not (Test-Path (Join-Path $folder 'yt2md-home')) -and (Get-ChildItem $folder -Force | Where-Object { $_.Name -notin 'runs', 'raw' })) {
+    throw "There are already other things in $folder. Set YT2MD_HOME to a new folder. Nothing was changed."
+  }
+  # An uninstall a moment ago may still be deleting its last files, and would take the new ones as well.
+  for ($i = 0; $i -lt 90 -and (Get-ChildItem $env:TEMP -Filter 'yt2md-remove-*.cmd' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-3) }); $i++) { Start-Sleep 1 }
   try { New-Item -ItemType Directory -Force -Path (Join-Path $folder 'logs') | Out-Null }
   catch { throw "Cannot write to $folder. Set YT2MD_HOME to another folder and try again." }
   $drive = Get-PSDrive -Name (Split-Path -Qualifier (Resolve-Path $folder).Path).TrimEnd(':') -ErrorAction SilentlyContinue
   if ($drive -and $drive.Free -lt 1GB) { throw "At least 1 GB of free disk space is needed. Only $([int]($drive.Free / 1MB)) MB is free." }
+  [IO.File]::WriteAllText((Join-Path $folder 'yt2md-home'), "The yt2md installer made this folder.`n")
   $log = Join-Path $folder 'logs\install.log'
   Set-Content -Path $log -Value ''
 
@@ -63,7 +70,6 @@ function Install-Yt2md {
   if ($code -ne 0 -or -not (Test-Path $command)) { throw (Explain $log) }
   Remove-Item -Recurse -Force (Join-Path $folder 'cache\uv') -ErrorAction SilentlyContinue
   [IO.File]::WriteAllText((Join-Path $folder 'source'), "$source`n")
-  [IO.File]::WriteAllText((Join-Path $folder 'yt2md-home'), "The yt2md installer made this folder.`n")
 
   Write-Host ''
   & $command doctor --setup

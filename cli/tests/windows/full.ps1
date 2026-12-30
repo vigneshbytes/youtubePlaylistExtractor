@@ -3,17 +3,21 @@
 #
 # The complete test of yt2md on your own Windows computer, with the real YouTube and the real SurfSense.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File full.ps1 prepare     5 minutes
+#   powershell -NoProfile -ExecutionPolicy Bypass -File full.ps1 look        shows what prepare would remove. Changes nothing
+#   ...                                                          prepare     5 minutes
 #   ...                                                          test       10 to 25 minutes, SurfSense open
 #   ...                                                          closed     asks you to close SurfSense
 #   ...                                                          finish     removes everything, writes the report
 #
 # prepare looks for an earlier yt2md, copies its saved progress to a safe place, removes it and installs the new one.
+# Removing means: %LOCALAPPDATA%\yt2md, two shortcuts named yt2md, and one entry in your PATH. In that folder is a private
+# copy of Python that only yt2md uses. Your own Python and all other programs are somewhere else. They are never changed,
+# and finish compares them with how they were before. If something unexpected is in the folder, nothing is removed.
 # finish removes the new one, too. What stays is the report, %USERPROFILE%\yt2md-test-report.md, and the copy, if one was made.
 # Everything the test itself needs is in one folder, %USERPROFILE%\yt2md-test. No administrator rights.
 # In SurfSense it uses a workspace of its own, which it deletes again. It opens no personal files, takes no pictures, and
 # masks the names of user and computer. If something breaks off in the middle, finish can always be run.
-param([Parameter(Mandatory)][ValidateSet('prepare', 'test', 'closed', 'finish')][string]$Part, [string]$Version = 'local-extraction')
+param([Parameter(Mandatory)][ValidateSet('look', 'prepare', 'test', 'closed', 'finish')][string]$Part, [string]$Version = 'local-extraction')
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -36,6 +40,27 @@ $private = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -
 Remove-Item (Join-Path $env:LOCALAPPDATA $probe) -Force -ErrorAction SilentlyContinue
 if ($private) {
   Stop-Here "This window belongs to $($private[0].Name), which keeps a private copy of AppData, so nothing installed from here would be real. Run the same line in a normal PowerShell window: press the Windows key, type powershell, press Enter."
+}
+
+if ($Part -eq 'look') {
+  $tool = Join-Path $env:LOCALAPPDATA 'yt2md'
+  Write-Host 'WOULD BE REMOVED by prepare, and nothing else:'
+  if (Test-Path $tool) {
+    Write-Host "  the folder of yt2md, $tool, with these things in it:"
+    Get-ChildItem -LiteralPath $tool -Force | ForEach-Object { Write-Host "    $($_.Name)" }
+    Write-Host '    (python in there is a private copy that only yt2md uses. runs, raw and memory.json are copied to a safe place first.)'
+  }
+  $shell = New-Object -ComObject WScript.Shell
+  foreach ($place in [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')) {
+    $link = Join-Path $place 'yt2md.lnk'
+    if ((Test-Path -LiteralPath $link) -and $shell.CreateShortcut($link).TargetPath -like "$tool\*") { Write-Host "  the shortcut $link" }
+  }
+  if (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | ForEach-Object { $_.TrimEnd('\') }) -contains "$tool\bin") { Write-Host "  the entry $tool\bin in your PATH. The other entries stay" }
+  Write-Host '  (Nothing is listed above? Then there is no earlier yt2md.)'
+  Write-Host 'STAYS AS IT IS, among all other things:'
+  foreach ($name in 'python', 'py', 'pip', 'uv', 'yt-dlp', 'deno', 'node', 'git') { Get-Command $name -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Source)" } }
+  Write-Host 'Nothing was changed.'
+  exit 0
 }
 
 $settings = @{
@@ -86,19 +111,24 @@ finally {
 }
 
 if ($Part -eq 'finish') {
-  $workspace = $null
-  if (Test-Path "$folder\state.json") { $workspace = (Get-Content "$folder\state.json" -Raw -Encoding UTF8 | ConvertFrom-Json).workspace }
   if (Test-Path "$folder\report.md") { Copy-Item "$folder\report.md" $report -Force }
-  if ($workspace) {
-    Write-Host "`nNOT FINISHED: the test workspace `"$($workspace.name)`" is still in SurfSense. Open SurfSense, then run finish again."
+  # Without state.json, prepare did not get as far as changing anything.
+  if ((Test-Path "$folder\state.json") -and -not (Test-Path "$folder\complete")) {
+    $why = if (Test-Path "$folder\unfinished") { Get-Content "$folder\unfinished" -Raw } else { 'see above' }
+    Write-Host "`nNOT FINISHED: $why, then run finish again."
     exit 1
   }
-  if (-not (Test-Path $report)) { Write-Host "`nNOT FINISHED: there is no report. The folder $folder was kept, so the reason can be found."; exit 1 }
   Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$folder\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  for ($i = 0; $i -lt 20 -and (Test-Path $folder); $i++) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep 1 }
+  # The first way never follows a link to another place. The second is for files the first one leaves.
+  for ($i = 0; $i -lt 20 -and (Test-Path $folder); $i++) {
+    try { [IO.Directory]::Delete($folder, $true) } catch { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+    Start-Sleep 1
+  }
   $gone = -not (Test-Path $folder)
-  Add-Content $report "`n---`nThe test's own folder is gone: $gone. Free space now: $([math]::Round((Get-PSDrive -Name $env:SystemDrive.TrimEnd(':')).Free / 1e9, 2)) GB." -Encoding UTF8
-  Write-Host "`nThe report is $report"
+  if (Test-Path $report) {
+    Add-Content $report "`n---`nThe test's own folder is gone: $gone. Free space now: $([math]::Round((Get-PSDrive -Name $env:SystemDrive.TrimEnd(':')).Free / 1e9, 2)) GB." -Encoding UTF8
+    Write-Host "`nThe report is $report"
+  }
   Write-Host "The test's own folder is gone: $gone"
 }
 exit $code

@@ -29,11 +29,17 @@ main() {
     say "  Note: administrator rights are not needed. Installing for this user only."
   fi
 
+  # Uninstalling empties this folder. So it must not be one that somebody already uses for other things.
+  if [ -n "${YT2MD_HOME:-}" ] && [ -d "$HOME_DIR" ] && [ ! -f "$HOME_DIR/yt2md-home" ] && ls -A "$HOME_DIR" | grep -qvxE 'runs|raw'; then
+    die "There are already other things in $HOME_DIR. Set YT2MD_HOME to a new folder. Nothing was changed."
+  fi
+
   mkdir -p "$HOME_DIR/logs" 2>/dev/null || die "Cannot write to $HOME_DIR. Set YT2MD_HOME to another folder and try again."
   free=$(df -Pk "$HOME_DIR" | awk 'NR==2 {print $4}')
   if [ "${free:-0}" -lt 1000000 ]; then
     die "At least 1 GB of free disk space is needed. Only $((${free:-0} / 1000)) MB is free."
   fi
+  echo "The yt2md installer made this folder." >"$HOME_DIR/yt2md-home"
   LOG="$HOME_DIR/logs/install.log"
   : >"$LOG"
 
@@ -52,7 +58,6 @@ main() {
     </dev/null >>"$LOG" 2>&1 || failed
   rm -rf "$HOME_DIR/cache/uv"
   printf '%s\n' "$SOURCE" >"$HOME_DIR/source"
-  echo "The yt2md installer made this folder." >"$HOME_DIR/yt2md-home"
 
   say ""
   "$HOME_DIR/bin/yt2md" doctor --setup || true

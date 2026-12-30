@@ -254,7 +254,7 @@ def test_saving() -> None:
             if event.get("event") == "video" and event["done"] == 1:
                 now = yt2md("status", "--json").event("now")[0]
                 seen["now"] = {k: now.get(k) for k in ("doing", "done", "to_do", "seconds_left")}
-                seen["second"] = yt2md(f"https://youtu.be/{MATHS}", "--yes", "--json").code
+                seen["second"] = yt2md(f"https://youtu.be/{MATHS}", "--out", FILES, "--yes", "--json").code
             return "stop" if event.get("event") == "video" and event["done"] == 2 else None
         done = save(NETWORKS, "--limit", "4", "--out", FILES, "--folder", "Courses/Neural networks", watch=watch)
         assert done.code == "stopped by the test", done.out[-500:]
@@ -335,6 +335,7 @@ def test_files() -> None:
         after = {f["video"]: f for f in yt2md("files", "--json").event("file")}
         assert Path(after[FIRST]["file"]).parent == FILES / "Courses/Neural networks/Week 1/First", after[FIRST]
         note(f"{len(after)} saved files are known; the moved one is found in its new folder")
+        assert Path(after[FIRST]["file"]).is_relative_to(FILES)
         Path(after[FIRST]["file"]).unlink()
         yt2md("rebuild", FILES / "Courses/Neural networks", "--yes").is_code(0)
         assert Path(after[FIRST]["file"]).is_file(), "rebuild did not bring the deleted file back"
@@ -559,55 +560,138 @@ def closed() -> None:
 
 # --- prepare and finish: this computer ---------------------------------------------------------------
 
+# All that yt2md ever makes in its folder, yt2md in %LOCALAPPDATA%. Only these are deleted, one by one, and only in there.
+# "python" is the private copy the yt2md installer downloads. The computer's own Python is somewhere else, and is never touched.
+FOLDERS = ("bin", "uv", "tools", "python", "cache", "logs", "runs", "raw")
+SINGLE = ("source", "yt2md-home", "settings.json", "memory.json", "now.json", "lock", "refused", "uv-installer.ps1")
+
+
+def strangers() -> list[str]:
+    """What is in yt2md's folder, but was not put there by yt2md. Then nothing is removed at all."""
+    if not HOME.exists():
+        return []
+    odd = [p.name for p in HOME.iterdir() if p.name not in FOLDERS + SINGLE and not re.fullmatch(r"\..+\.tmp", p.name)]
+    for folder, ours in {"bin": r"yt2md\.exe", "uv": r"uv[xw]?\.exe", "tools": r"yt2md|\..*", "python": r"cpython-3.*|\..*"}.items():
+        odd += [f"{folder}\\{p.name}" for p in ((HOME / folder).iterdir() if (HOME / folder).is_dir() else []) if not re.fullmatch(ours, p.name)]
+    return odd + [f"{p.name} (a link to another place)" for p in (HOME, *(HOME / n for n in FOLDERS)) if p.is_junction() or p.is_symlink()]
+
+
 def looks_like_older() -> dict:
     """An earlier yt2md, wherever it left something."""
-    from pc import powershell, running, shortcuts_in, user_path
+    from pc import powershell, running
     command = HOME / "bin/yt2md.exe"
     version = None
     if command.is_file():
         done = subprocess.run([command, "--version"], capture_output=True, encoding="utf-8", errors="replace", env=surroundings(), timeout=120)
         version = done.stdout.strip() if done.returncode == 0 else "broken"
-    elsewhere = [p for p in powershell("Get-Command yt2md -All -ErrorAction SilentlyContinue | ForEach-Object Source").splitlines() if p.strip() and not p.lower().startswith(str(HOME).lower())]
-    return {"folder": HOME.exists(), "version": version, "shortcuts": [str(f / "yt2md.lnk") for f in shortcuts_in() if (f / "yt2md.lnk").exists()], "in PATH": "yt2md" in user_path()[0].lower(),
-            "running": running(HOME), "elsewhere": elsewhere}
+    elsewhere = [p for p in powershell("Get-Command yt2md -All -ErrorAction SilentlyContinue | ForEach-Object Source").splitlines() if p.strip() and not p.lower().startswith(f"{HOME}\\".lower())]
+    return {"folder": HOME.exists(), "version": version, "shortcuts": shortcuts(), "in PATH": in_path(), "running": running(HOME), "elsewhere": elsewhere}
+
+
+def shortcuts() -> list[str]:
+    """yt2md.lnk on the desktop and in the Start menu, if it opens something in yt2md's folder."""
+    from pc import powershell, shortcuts_in
+    there = [f / "yt2md.lnk" for f in shortcuts_in() if (f / "yt2md.lnk").exists()]
+    return [str(f) for f in there if powershell(f"(New-Object -ComObject WScript.Shell).CreateShortcut('{str(f).replace(chr(39), chr(39) * 2)}').TargetPath").lower().startswith(f"{HOME}\\".lower())]
+
+
+def in_path() -> bool:
+    from pc import user_path
+    return any(p.rstrip("\\").lower() == str(HOME / "bin").lower() for p in user_path()[0].split(";"))
 
 
 def keep_old_data(note) -> None:
     """Progress and settings of somebody's own runs are copied out before the old version goes."""
     kept = [HOME / n for n in ("runs", "raw", "memory.json", "settings.json") if (HOME / n).exists() and (not (HOME / n).is_dir() or any((HOME / n).iterdir()))]
-    if not any(k.name in ("runs", "memory.json") for k in kept):
+    if not any(k.name != "settings.json" for k in kept):
         return note("it had no saved progress")
     target = Path.home() / f"yt2md-old-data-{time.strftime('%Y%m%d-%H%M%S')}"
     target.mkdir()
     for item in kept:
         shutil.copytree(item, target / item.name) if item.is_dir() else shutil.copy2(item, target / item.name)
 
-    def size(folder: Path) -> list:
-        return sorted((str(p.relative_to(folder)), p.stat().st_size) for p in folder.rglob("*") if p.is_file())
+    def content(folder: Path) -> list:
+        return sorted((str(p.relative_to(folder)), hashlib.sha256(p.read_bytes()).hexdigest()) for p in folder.rglob("*") if p.is_file())
     for item in kept:
-        assert not item.is_dir() or size(item) == size(target / item.name), f"{item.name} was not copied completely"
+        assert content(item) == content(target / item.name) if item.is_dir() else item.read_bytes() == (target / item.name).read_bytes(), f"{item.name} was not copied completely"
     state(old_data=str(target))
-    note(f"its progress and settings were copied to {target}, {sum(s for _, s in size(target)) / 1e6:.1f} MB, and stay there")
+    note(f"its progress and settings were copied to {target}, {sum(p.stat().st_size for p in target.rglob('*') if p.is_file()) / 1e6:.1f} MB, and stay there")
 
 
-def remove_yt2md(note, *, data: bool) -> None:
-    from pc import running, until
-    command = HOME / "bin/yt2md.exe"
-    if command.is_file():
-        done = subprocess.run([command, "uninstall", "--yes"], capture_output=True, encoding="utf-8", errors="replace", env=surroundings(), timeout=120, cwd=FOLDER)
-        note(f"yt2md uninstall ended with code {done.returncode}: {done.stdout.strip().splitlines()[-1] if done.stdout.strip() else done.stderr[-300:]}")
-        with contextlib.suppress(AssertionError):
-            until(lambda: not (HOME / "bin").exists() and not (HOME / "tools").exists() and not running(HOME), 90)
-    if HOME.exists() and data:
-        # Only what yt2md is known to make. Something else in there would stay, and be reported.
-        for name in ("runs", "raw", "logs", "cache", "bin", "uv", "tools", "python"):
+def take_away() -> None:
+    """Removes yt2md itself: its two shortcuts, its one entry in PATH, and its folder, item by item. Nothing else."""
+    from pc import user_path
+    from yt2md import system
+    assert not strangers(), f"there are things in yt2md's folder that yt2md did not make, so nothing was removed: {strangers()}"
+    for file in shortcuts():
+        system.removed(Path(file))
+    value, kind = user_path()
+    if in_path():
+        system.remove_from_path(HOME)
+        kept = ";".join(p for p in value.split(";") if p.rstrip("\\").lower() != str(HOME / "bin").lower())
+        assert user_path() == ((kept, kind) if kept else ("", None)), "PATH has changed in another way than expected"
+    for _ in range(15):  # antivirus programs may hold a file for a moment
+        for name in FOLDERS:
             shutil.rmtree(HOME / name, ignore_errors=True)
-        for name in ("source", "yt2md-home", "settings.json", "memory.json", "now.json", "lock", "refused", "uv-installer.ps1"):
-            (HOME / name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
-            HOME.rmdir()
+            for file in [HOME / n for n in SINGLE] + list(HOME.glob(".*.tmp")):
+                file.unlink(missing_ok=True)
+            HOME.rmdir()  # only when empty
+        if not HOME.exists():
+            break
+        time.sleep(1)
     left = looks_like_older()
     assert not left["folder"] and not left["shortcuts"] and not left["in PATH"] and not left["running"], f"something is left: {left}"
+
+
+def neighbours() -> dict[str, str]:
+    """The other programs and settings of this computer, to prove at the end that they are as before.
+    Only looked at. Contents of settings are kept as fingerprints, and the report shows numbers, or what differs."""
+    import winreg
+    from pc import places, powershell
+    found = {}
+    for line in powershell("foreach ($n in 'python','python3','py','pip','uv','uvx','node','npm','git','gh','ffmpeg','yt-dlp','deno','java','dotnet') "
+                           "{ Get-Command $n -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $f = Get-Item -LiteralPath $_.Source -Force -ErrorAction SilentlyContinue; "
+                           "\"program|$($_.Source)|$($f.Length) $($f.LastWriteTimeUtc.Ticks)\" } }; "
+                           "Get-ChildItem HKCU:\\Software\\Python, HKLM:\\Software\\Python -Recurse -ErrorAction SilentlyContinue | ForEach-Object { \"registered Python|$($_.Name)|\" }; "
+                           "Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, "
+                           "HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object DisplayName | "
+                           "ForEach-Object { \"installed|$($_.DisplayName)|$($_.DisplayVersion)\" }").splitlines():
+        kind, name, detail = line.split("|", 1)[0], line.split("|", 1)[1].rsplit("|", 1)[0], line.rsplit("|", 1)[1]
+        if not name.lower().startswith(f"{HOME}\\".lower()):
+            found[f"{kind}: {name}"] = detail
+    pythons = {Path(k[9:]).parent for k in found if re.search(r"\\python3?\.exe$", k, re.I)} | set((Path(os.environ["APPDATA"]) / "Python").glob("Python3*"))
+    for python in pythons:
+        for packages in (python / "Lib/site-packages", python / "site-packages"):
+            if packages.is_dir():
+                found[f"Python packages: {packages}"] = " ".join(sorted(p.name for p in packages.iterdir() if p.name != "__pycache__"))
+    for where, key in ((winreg.HKEY_CURRENT_USER, "Environment"), (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+        with winreg.OpenKey(where, key) as opened:
+            for i in range(winreg.QueryInfoKey(opened)[1]):
+                name, value, _ = winreg.EnumValue(opened, i)
+                if (where, name.lower()) != (winreg.HKEY_CURRENT_USER, "path"):  # that one is compared by itself
+                    found[f"setting: {'yours' if where == winreg.HKEY_CURRENT_USER else 'computer'}, {name}"] = hashlib.sha256(str(value).encode()).hexdigest()[:16]
+    from pc import OURS
+    for root, names in places().items():
+        if root != FOLDER / "temp":
+            found |= {f"item: {root}\\{n}": "" for n in names if OURS.search(n) and not n.lower().startswith("yt2md")}
+    return found
+
+
+def compare(before: dict[str, str], now: dict[str, str], note) -> None:
+    kinds = {}
+    for name in before:
+        kinds[name.split(":")[0]] = kinds.get(name.split(":")[0], 0) + 1
+    note("looked at " + ", ".join(f"{n} x {k}" for k, n in kinds.items()))
+    gone, new = [n for n in before if n not in now], [n for n in now if n not in before]
+    changed = [n for n in before if n in now and now[n] != before[n]]
+    # Other programs may update themselves meanwhile. That is told, but only what matters here counts as a failure.
+    other = [n for n in gone + new + changed if n.startswith("installed")]
+    if other:
+        note(f"installed, updated or removed by something else meanwhile: {other}")
+    wrong = {k: [n for n in v if n not in other] for k, v in (("gone", gone), ("new", new), ("changed", changed))}
+    assert not any(wrong.values()), f"not as before: { {k: v for k, v in wrong.items() if v} }"
+    note("all of them are there, and exactly as before")
 
 
 def prepare(address: str, source: str) -> None:
@@ -625,20 +709,27 @@ def prepare(address: str, source: str) -> None:
 
     old = looks_like_older()
     if old["running"]:
-        raise SystemExit("yt2md is running right now. Let it finish or close it, then start again. Nothing was changed.")
+        raise SystemExit("STOPPED: yt2md is running right now. Let it finish or close it. Nothing was changed.")
+    if odd := strangers():
+        raise SystemExit(masked(f"STOPPED: in {HOME} there are things yt2md did not put there: {odd}. Move them somewhere else. Nothing was changed."))
+    if any(name.upper() == "YT2MD_HOME" for name in surroundings()):
+        raise SystemExit("STOPPED: the setting YT2MD_HOME of this account puts yt2md into another folder, which this test does not know. Nothing was changed.")
+    state(neighbours=neighbours())
 
     def earlier(note):
         note(f"found: {json.dumps(old)}")
+        assert not strangers()
         if not any((old["folder"], old["shortcuts"], old["in PATH"])):
             note("no earlier version")
         else:
             keep_old_data(note)
-            remove_yt2md(note, data=True)
-            note("removed")
+            take_away()
+            note(f"removed: its own folder {HOME}, its {len(old['shortcuts'])} shortcuts and its entry in PATH")
         for other in old["elsewhere"]:
             note(f"NOT removed, because the yt2md installer did not put it there: {other}")
         path = user_path()
-        state(path=[path[0], path[1]], places={str(k): sorted(v) for k, v in places().items()})
+        assert not HOME.exists()
+        state(path=[path[0], path[1]], places={str(k): sorted(v) for k, v in places().items()}, installed=True)  # from here on, a yt2md in that folder is ours
     attempt("Preparing", "Looking for an earlier version, and removing it", earlier)
     if "path" not in state():
         raise SystemExit("The earlier version could not be removed completely, so nothing new was installed. See above.")
@@ -660,7 +751,8 @@ def prepare(address: str, source: str) -> None:
 
 
 def finish() -> None:
-    from pc import OURS, places, running, user_path
+    from pc import OURS, places, running, until, user_path
+    (FOLDER / "complete").unlink(missing_ok=True)
 
     if state().get("workspace"):
         attempt("Clearing up", "The test workspace is deleted again", delete_workspace)
@@ -669,21 +761,40 @@ def finish() -> None:
         yt2md("update", timeout=900).is_code(0)
         yt2md("doctor").is_code(0)
         note("update and self-check")
-    if Path(COMMAND[0]).is_file():
-        attempt("The tool", "yt2md update", update)
 
     def removed(note):
-        remove_yt2md(note, data=True)
+        for number in running(HOME):
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(number)], capture_output=True)
+            note("a yt2md that was still running was stopped")
+        if Path(COMMAND[0]).is_file():
+            temp = Path(surroundings()["TEMP"])
+            before = set(temp.glob("yt2md-remove-*.cmd"))
+            said = yt2md("uninstall", "--yes").is_code(0).out.strip()
+            note(f"yt2md uninstall said: {said}")
+            # Its last files are deleted by a helper after it has ended. While that works, nothing else should.
+            until(lambda: not set(temp.glob("yt2md-remove-*.cmd")) - before, 120)
+            assert not shortcuts() and not in_path() and sorted(p.name for p in HOME.glob("*") if p.name not in ("runs", "raw")) == [], f"uninstall left {looks_like_older()}"
+        take_away()  # the saved progress of the test, which uninstall keeps
         path = user_path()
-        if "path" in state():
-            assert [path[0], path[1]] == state()["path"], "PATH is not as it was"
-            before = {k: set(v) for k, v in state()["places"].items()}
-            left = {k: sorted(n for n in names - before.get(k, set()) if OURS.search(n) and not n.startswith(("yt2md-old-data", "yt2md-test"))) for k, names in ((str(k), v) for k, v in places().items())}
-            left = {k: v for k, v in left.items() if v}
-            assert not left, f"left behind: {left}"
-        assert not running(HOME)
+        assert [path[0], path[1]] == state()["path"], "PATH is not as it was"
+        before = {k: set(v) for k, v in state()["places"].items()}
+        left = {k: sorted(n for n in names - before.get(k, set()) if OURS.search(n) and not n.startswith(("yt2md-old-data", "yt2md-test"))) for k, names in ((str(k), v) for k, v in places().items())}
+        left = {k: v for k, v in left.items() if v}
+        assert not left, f"left behind: {left}"
+        state(installed=False)
         note("the tool, its folder, both shortcuts and the PATH entry are gone, nothing of it is running, and no other traces were found")
-    attempt("Clearing up", "Removing yt2md, and looking for anything left behind", removed)
+
+    if state().get("installed"):
+        if Path(COMMAND[0]).is_file():
+            attempt("The tool", "yt2md update", update)
+        attempt("Clearing up", "Removing yt2md, and looking for anything left behind", removed)
+    else:
+        print("This test has no yt2md installed. If there is one, it is not of this test, and stays exactly as it is.")
+    if state().get("neighbours"):
+        attempt("Clearing up", "Your own Python, other programs and settings are as before", lambda note: compare(state()["neighbours"], neighbours(), note))
+    left = [f'the test workspace "{state()["workspace"]["name"]}" is still in SurfSense. Open SurfSense'] if state().get("workspace") else []
+    left += ["yt2md could not be removed completely. Close its windows"] if state().get("installed") else []
+    (FOLDER / ("unfinished" if left else "complete")).write_text("; ".join(left), encoding="ascii", errors="replace")
     report()
 
 
@@ -717,7 +828,7 @@ def test() -> None:
 
 
 if __name__ == "__main__":
-    sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent)]
+    sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent), str(Path(__file__).parents[2] / "src")]
     part = sys.argv[1]
     if part == "prepare":
         prepare(*sys.argv[2:4])
