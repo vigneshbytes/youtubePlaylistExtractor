@@ -10,6 +10,7 @@ from pathlib import Path
 WAITING, FETCHED, SAVED = "waiting", "fetched", "saved"
 SKIPPED, LISTED, LATER, FAILED = "skipped", "listed", "later", "failed"
 LISTED_AGAIN_AFTER = 7 * 86400  # automatic captions can arrive days after a video
+PATIENCE = 5  # seconds, for a file that somebody else is reading
 
 
 def write_file(path: Path, content: str) -> None:
@@ -26,13 +27,16 @@ def write_file(path: Path, content: str) -> None:
 
 
 def replace(old: Path, new: Path) -> None:
-    """Windows refuses for as long as another program reads the file, such as `yt2md status` in another window."""
-    for wait in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1):
+    """Windows refuses for as long as another program reads the file, such as `yt2md status` in another window.
+    Reading takes a moment, so it is tried often: whoever waits longer each time can miss every gap."""
+    end = time.monotonic() + PATIENCE
+    while True:
         try:
             return os.replace(old, new)
         except PermissionError:
-            time.sleep(wait)
-    os.replace(old, new)
+            if os.name != "nt" or time.monotonic() >= end:
+                raise
+            time.sleep(0.01)
 
 
 def fingerprint(content: str) -> str:

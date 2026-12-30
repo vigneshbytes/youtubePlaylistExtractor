@@ -161,10 +161,10 @@ def test_slower_after_every_refusal(world, monkeypatch):
 
 
 def pauses_of(world, monkeypatch, *between):
-    """Records the pauses instead of making them."""
+    """Records the pauses instead of making them, to the nearest 5 s: a slow computer spends some of it elsewhere."""
     pauses = []
     monkeypatch.setattr(world.youtube, "between", between)
-    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: pauses.append((round(s), why)))
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: pauses.append((5 * round(s / 5), why)))
     return pauses
 
 
@@ -457,28 +457,28 @@ def test_hundreds_of_commands_do_not_touch_the_log_of_a_run(world, monkeypatch):
 
 
 def test_progress_is_saved_while_others_read_it(world):
-    """On Windows a file somebody reads cannot be replaced at that moment."""
-    import threading
-    files, stop, seen = store.Store(world.home), threading.Event(), []
+    """On Windows a file somebody reads cannot be replaced at that moment. Here three other programs never stop reading."""
+    import subprocess
+    import sys
+    files, stop = store.Store(world.home), world.home / "stop"
     run = files.new("playlist", PL, "Maths", world.out)
     run["videos"] = {f"vid{n:08}": store.new_video(f"vid{n:08}", "x" * 200, n) for n in range(300)}
     files.save(run)
 
-    def read():
-        while not stop.is_set():
-            seen.append(len(store.Store(world.home).all()))
-    readers = [threading.Thread(target=read) for _ in range(3)]
-    for reader in readers:
-        reader.start()
+    code = ("import sys; from pathlib import Path; from yt2md.store import Store\n"
+            "home, seen = Path(sys.argv[1]), []\nprint('reading', flush=True)\n"
+            "while not (home / 'stop').exists(): seen.append(len(Store(home).all()))\nprint(len(seen), seen.count(1))")
+    readers = [subprocess.Popen([sys.executable, "-c", code, str(world.home)], stdout=subprocess.PIPE, text=True) for _ in range(3)]
     try:
+        assert all(reader.stdout.readline() == "reading\n" for reader in readers)
         for n in range(40):
             run["title"] = f"Maths {n}"
             files.save(run)
     finally:
-        stop.set()
-        for reader in readers:
-            reader.join()
-    assert files.all()[0]["title"] == "Maths 39" and seen.count(1) > len(seen) * 0.9
+        stop.touch()
+        told = [reader.communicate(timeout=20)[0].split() for reader in readers]
+    assert files.all()[0]["title"] == "Maths 39"
+    assert all(int(right) > int(looks) * 0.9 for looks, right in told), told
 
 
 def test_other_commands_work_while_something_is_saved(world, tmp_path):

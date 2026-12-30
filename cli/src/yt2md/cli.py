@@ -181,6 +181,8 @@ class App(Commands):
         folder = self.home / "logs"
         saving = name in ("", "resume")
         handler: logging.Handler
+        for before in log.handlers:  # Windows neither renames nor deletes a file that is open
+            before.close()
         try:
             folder.mkdir(parents=True, exist_ok=True)
             if saving:
