@@ -30,6 +30,9 @@ function Install-Yt2md {
   $log = Join-Path $folder 'logs\install.log'
   Set-Content -Path $log -Value ''
 
+  # Windows locks the files of an open yt2md. Finding that out halfway would leave a broken one behind.
+  if (Get-Process | Where-Object { $_.Path -like "$folder\*" }) { throw 'yt2md is open. Close its window, then paste the same line again. Nothing was changed.' }
+
   $uv = Join-Path $folder 'uv\uv.exe'
   $have = if (Test-Path $uv) { Invoke-Quietly $log { & $uv --version } } else { $null }
   if ("$have" -notlike "*$uvVersion*") {
