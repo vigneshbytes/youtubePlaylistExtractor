@@ -6,6 +6,7 @@ that yt2md uses, with the same rules and answers. The tests that use it also run
 import hashlib
 import json
 import re
+import shutil
 import sqlite3
 import threading
 import unicodedata
@@ -78,7 +79,7 @@ class Desk:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
-            do_GET = do_POST = answer
+            do_GET = do_POST = do_DELETE = answer
 
             def log_message(self, *_):
                 pass
@@ -101,6 +102,15 @@ class Desk:
         path = url.path
         if path == "/health":
             return {"status": "ok"}
+        if (method, path) == ("POST", "/workspaces"):
+            number = db.execute("INSERT INTO workspaces (name) VALUES (?)", (json.loads(body)["name"],)).lastrowid
+            db.execute("INSERT INTO folders (workspace_id, root_id, name, name_key) VALUES (?, ?, 'Library', 'library')", (number, number))
+            return {"id": number, "name": json.loads(body)["name"]}
+        if method == "DELETE" and (gone := re.fullmatch(r"/workspaces/(\d+)", path)):
+            for table, column in (("documents", "workspace_id"), ("folders", "workspace_id"), ("workspaces", "id")):
+                db.execute(f"DELETE FROM {table} WHERE {column} = ?", (int(gone[1]),))
+            shutil.rmtree(self.data / "data/workspaces" / gone[1], ignore_errors=True)
+            return None
         if path == "/workspaces":
             return [dict(r) for r in db.execute("SELECT id, name FROM workspaces ORDER BY id")]
         space, rest = re.fullmatch(r"/workspaces/(\d+)/(.*)", path).groups()
@@ -204,3 +214,13 @@ class Real:
 
     def read(self, db=None):
         Desk.read(self, db)
+
+
+if __name__ == "__main__":  # a stand-in that runs by itself, until the file "close" appears in its folder
+    import sys
+    import time
+    desk = Desk(Path(sys.argv[1]))
+    print("open", flush=True)
+    while not (desk.data / "close").exists():
+        time.sleep(0.5)
+    desk.close()

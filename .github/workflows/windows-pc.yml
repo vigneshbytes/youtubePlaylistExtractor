@@ -36,3 +36,39 @@ jobs:
       - run: pipx install uv==0.14.0
       # yt2md installs the Intel build of Python there, as on every Windows
       - run: uv run --python cpython-3.13-windows-x86_64-none pytest -q
+  # The test for a private computer: an old version is there, SurfSense is played by a stand-in, YouTube is real.
+  full-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      YT2MD_TEST_PATIENCE: "0"
+      YT2MD_NO_START: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: An earlier version with some progress
+        shell: powershell
+        run: |
+          $env:YT2MD_SOURCE = 'https://github.com/${{ github.repository }}/archive/2fec03cb649bd836e9b75b5847ab4a996ddd418d.zip#subdirectory=cli'
+          irm https://raw.githubusercontent.com/${{ github.repository }}/2fec03cb649bd836e9b75b5847ab4a996ddd418d/install.ps1 | iex
+          New-Item -ItemType Directory "$env:LOCALAPPDATA\yt2md\runs" -Force | Out-Null
+          Set-Content "$env:LOCALAPPDATA\yt2md\runs\playlist-PLx.json" '{"some": "progress"}'
+      - name: SurfSense's stand-in
+        shell: powershell
+        run: Start-Process python -ArgumentList 'cli/tests/desk.py', "$env:USERPROFILE\.surfsense" -RedirectStandardOutput desk.txt
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 prepare -Version ${{ github.sha }}
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 test
+        shell: cmd
+      - run: |
+          $env:YT2MD_TEST_SIGNAL = "$env:USERPROFILE\.surfsense\close"
+          Set-Content "$env:USERPROFILE\yt2md-test\agent-notes.md" "- Tried something: fine"
+          powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 closed
+        shell: powershell
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 finish
+        shell: cmd
+      - name: The report, and what is left
+        if: always()
+        shell: powershell
+        run: |
+          Get-Content "$env:USERPROFILE\yt2md-test-report.md" -Encoding UTF8
+          Get-ChildItem $env:USERPROFILE -Filter 'yt2md*' | ForEach-Object { "LEFT: $($_.Name)" }
+          "TOOL LEFT: $(Test-Path "$env:LOCALAPPDATA\yt2md")"

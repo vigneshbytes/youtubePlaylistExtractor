@@ -292,7 +292,8 @@ class Commands:
                 self.ui.tell("source", f"{'  ' * (depth + 1)}#{s.id}  {s.title}{state}", id=s.id, title=s.title, folder=s.path, status=s.status, type=s.type.lower(),
                              characters=s.size, error=s.error, file=str(file) if file else None)
         count = sum(map(len, sources.values()))
-        self.ui.done("tree", f"\n{len(folders) - (0 if below else 1) if folders else 0} folders, {count} sources.", workspace=w.id, folders=len(folders), sources=count, next=[
+        amount = sum(bool(path) for path, _ in folders)  # the Library itself is none
+        self.ui.done("tree", f"\n{amount} folders, {count} sources.", workspace=w.id, folders=amount, sources=count, next=[
             ("Search in them", 'yt2md surfsense search "WORDS"'), ("Read one", "yt2md surfsense read NUMBER"),
             ("Add files", f"yt2md surfsense add ITEM {WHERE}"), ("Move sources", f"yt2md surfsense move NUMBER {WHERE}")])
         return 0

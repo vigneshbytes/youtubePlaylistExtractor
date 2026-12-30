@@ -56,6 +56,7 @@ def test_a_folder_goes_in_with_the_folders_in_it(world, desk, notes):
     assert there["गणित.md"]["folder"] == "Maths/2026/Week 1" and there["गणित.md"]["status"] == "pending"
     assert Path(there["गणित.md"]["file"]).read_text(encoding="utf-8").startswith("# गणित")
     assert [f["path"] for f in world.run("surfsense", "tree", "--json").event("folder")] == ["", "Maths", "Maths/2026", "Maths/2026/Week 1", "Maths/2026/Week 1/Extra"]
+    assert world.run("surfsense", "tree", "--json").event("tree")[0]["folders"] == 4
     again = world.run("surfsense", "add", str(notes), "--to", "maths/2026", "--json")  # capitals make no difference
     assert again.code == 0 and {s["result"] for s in again.event("source")} == {"already_there"} and again.event("added")[0]["added"] == 0
 

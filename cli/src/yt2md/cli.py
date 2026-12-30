@@ -447,6 +447,12 @@ class App(Commands):
 
     def go(self, run: dict, *, again: int = 0) -> int:
         a = self.args
+        if a.lang and a.lang != run.get("lang"):
+            # In another language than before: a new file for each, and the old ones stay.
+            for video in run["videos"].values():
+                if video["status"] in (store.SAVED, store.FETCHED):
+                    video["status"] = store.WAITING
+                    video.pop("file", None)
         queue = store.to_do(run, skipped=a.retry_skipped)
         if len(queue) > MANY and not a.limit and not a.all and not a.dry_run and run.get("confirmed") != "all":
             self.refuse_many(len(queue))

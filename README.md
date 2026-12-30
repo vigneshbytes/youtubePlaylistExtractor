@@ -311,7 +311,7 @@ An `ITEM` is a file, a folder, a run such as `r3`, a video's code or link, or a 
 | `--again` | off | When adding to SurfSense: also files it already has in another folder |
 | `--file FILE` | | Reads the text or the plan from a file. `-` in place of a text reads what is piped in |
 | `--offline` | off | For `check`: looks only at the form of the links |
-| `--lang CODE` | spoken language | Another caption language, such as `hi`, if the video has it |
+| `--lang CODE` | spoken language | Another caption language, such as `hi`, if the video has it. For videos saved before, it makes a second file |
 | `--limit N` | none | Only the first N videos not saved yet. For `surfsense search`: at most N results |
 | `--all` | off | Confirms a run of more than 200 videos. Remembered, so `resume` does not need it again |
 | `--video` / `--playlist` | asks | What to take when a link names both |

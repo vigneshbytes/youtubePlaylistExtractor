@@ -84,7 +84,7 @@ class FakeYouTube:
         title = next((t for p in self.plan.values() for t in p["videos"] if int(t.split()[-1]) == track["n"]), "")
         if "BACKUP" in title or "NOCAPS" in title:
             raise NetworkProblem("empty")
-        return {"kind": track["kind"], "language": "English", "source": "yt-dlp", "cues": speech(track["n"])}
+        return {"kind": track["kind"], "language": {"hi": "Hindi"}.get(self.lang, "English"), "source": "yt-dlp", "cues": speech(track["n"])}
 
     def backup(self, vid, title=None):
         self._gate(("backup", vid))

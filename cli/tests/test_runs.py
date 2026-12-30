@@ -373,6 +373,19 @@ def test_the_language_is_remembered_by_resume(world):
     assert {json.loads(f.read_text(encoding="utf-8"))["lang"] for f in world.home.glob("raw/*.json")} == {"hi"}
 
 
+def test_another_language_later_makes_a_second_file(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    before = world.read("Lecture 1.md")
+    done = world.run(LINK, *NOW, "--lang", "hi")
+    assert done.code == 0 and world.files() == ["Lecture 1 (2).md", "Lecture 1.md", "Lecture 2 (2).md", "Lecture 2.md"]
+    assert "Captions: Hindi" in world.read("Lecture 1 (2).md") and world.read("Lecture 1.md") == before
+    world.youtube.calls.clear()
+    world.run(LINK, *NOW, "--lang", "hi")
+    world.run(LINK, *NOW)
+    assert not world.fetched() and len(world.files()) == 4
+
+
 def test_doctor(world):
     done = world.run("doctor", "--json")
     seen = done.events[0]

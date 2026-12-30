@@ -1,0 +1,720 @@
+"""The complete test of yt2md on somebody's own Windows computer, with the real YouTube and the real SurfSense.
+Started by full.ps1, which says how. Four parts, each a command of its own:
+
+    prepare   looks for an earlier yt2md, keeps its data safe, removes it, installs the new one
+    test      uses every feature, with real links, and in a new workspace of SurfSense
+    closed    deletes that workspace, asks for SurfSense to be closed, and tests what works then
+    finish    removes everything, looks for leftovers, writes the report
+
+In SurfSense it changes nothing but the workspace it made itself, which it knows by number and by a random name.
+Of the others it counts folders and sources, and compares before and after. No names or texts of theirs are shown."""
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import traceback
+import urllib.request
+from pathlib import Path
+
+FOLDER = Path(os.environ["YT2MD_TEST_FOLDER"])  # everything of the test is in here
+FILES, STATE, RECORD = FOLDER / "files", FOLDER / "state.json", FOLDER / "record.jsonl"
+WINDOWS = os.name == "nt"
+HOME = Path(os.environ["LOCALAPPDATA"]) / "yt2md" if WINDOWS else FOLDER / "home"
+COMMAND = [str(HOME / "bin" / "yt2md.exe")] if WINDOWS else json.loads(os.environ["YT2MD_TEST_COMMAND"])
+PATIENCE = float(os.environ.get("YT2MD_TEST_PATIENCE", 660))  # how long YouTube may make us wait, once
+
+NETWORKS = "https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi"
+LANGUAGES = "iv-5mZ_9CPY"  # an English lecture with captions in many languages, and none made by YouTube
+MATHS = "F9BZ5JsnjYM"
+FIRST = "aircAruvnKk"  # the first video of NETWORKS
+
+LINKS = f"""Hi, my notes. Lectures: {NETWORKS}, and [this one](https://youtu.be/{MATHS}).
+A short: https://www.youtube.com/shorts/{FIRST} and on the phone <https://m.youtube.com/watch?v={LANGUAGES}&t=30s>.
+Cut off: https://youtu.be/F9BZ5Js. Gone: https://www.youtube.com/watch?v=aaaaaaaaaaa and https://www.youtube.com/playlist?list=PLzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+Wrong kind: https://vimeo.com/76979871 https://www.youtube.com/@3blue1brown https://www.youtube.com/results?search_query=maths
+https://www.youtube.com/playlist?list=WL https://www.youtube.com/playlist?list=RDaircAruvnKk https://www.youtube.com/clip/Ugkxabc
+I like youtube videos."""
+EXPECTED = ["works"] * 4 + ["cut_off", "not_there", "not_there", "not_youtube", "channel", "search", "needs_sign_in", "mix", "clip"]
+
+
+class NotSeen(Exception):
+    """Nothing is wrong with yt2md, but this could not be tried."""
+
+
+# --- what is kept between the parts -------------------------------------------------------
+
+def state(**new) -> dict:
+    known = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
+    if new:
+        known |= new
+        STATE.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
+    return known
+
+
+def masked(said) -> str:
+    said = str(said)
+    for private in (str(Path.home()), str(Path.home()).replace("\\", "\\\\"), Path.home().as_posix(), os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")):
+        if len(private) > 2:
+            said = re.sub(re.escape(private), "~", said, flags=re.I)
+    return said
+
+
+def attempt(group: str, name: str, work, *, needs: str = "") -> None:
+    """One thing to try. `needs` names a reason in the state that makes it pointless."""
+    result, notes, begun, ran = "PASS", [], time.time(), len(Ran.all)
+    if needs and state().get(needs):
+        result, notes = "SKIPPED", [state()[needs]]
+    else:
+        print(f"...      {name}", flush=True)
+        try:
+            work(notes.append)
+        except NotSeen as why:
+            result = "NOT SEEN"
+            notes.append(str(why))
+        except Exception as error:
+            result = "FAIL"
+            at = [t for t in traceback.extract_tb(error.__traceback__) if t.filename == __file__][-1]
+            notes.append(f"{type(error).__name__}: {error}"[:1500] + f"   [full.py, line {at.lineno}: {at.line}]")
+    said = {"result": result, "group": group, "name": name, "seconds": round(time.time() - begun, 1), "notes": [masked(n) for n in notes], "commands": [masked(c) for c in Ran.all[ran:]]}
+    with open(RECORD, "a", encoding="utf-8") as record:
+        record.write(json.dumps(said, ensure_ascii=False) + "\n")
+    print(f"{result:<8} {name}  ({said['seconds']:.0f} s)", *(f"\n         {n}" for n in said["notes"]), flush=True)
+
+
+# --- running yt2md ------------------------------------------------------------------------
+
+def surroundings(**more) -> dict[str, str]:
+    if WINDOWS:
+        from pc import new_terminal
+        return {**new_terminal(), **more}
+    return {**os.environ, "YT2MD_HOME": str(HOME), **more}
+
+
+class Ran:
+    all: list[str] = []
+
+    def __init__(self, arguments, code, out, err, seconds):
+        self.code, self.out, self.err, self.seconds = code, out, err, seconds
+        shown = " ".join(f'"{a}"' if re.search(r"[\s&?{}]", a) else a for a in arguments)
+        Ran.all.append(f"yt2md {shown[:300]}   -> code {code}, {seconds:.1f} s")
+
+    @property
+    def events(self) -> list[dict]:
+        return [json.loads(line) for line in self.out.splitlines() if line.startswith("{")]
+
+    def event(self, name: str) -> list[dict]:
+        return [e for e in self.events if e["event"] == name]
+
+    def is_code(self, *wanted: int) -> "Ran":
+        assert self.code in wanted, f"exit code {self.code} instead of {wanted[0]}. It said: {(self.out + self.err)[-900:]}"
+        return self
+
+
+def yt2md(*arguments, timeout: float = 300, given: str | None = None, **more) -> Ran:
+    arguments, begun = [str(a) for a in arguments], time.time()
+    done = subprocess.run([*COMMAND, *arguments], capture_output=True, timeout=timeout, env=surroundings(**more), cwd=FILES, input=given and given.encode("utf-8"),
+                          **({} if given else {"stdin": subprocess.DEVNULL}))
+    return Ran(arguments, done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace"), time.time() - begun)
+
+
+def stop(process: subprocess.Popen) -> None:
+    if WINDOWS:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+    else:
+        process.kill()
+    process.wait(30)
+
+
+def save(*arguments, watch=None, timeout: float = 1500) -> Ran:
+    """A run that asks YouTube. `watch` sees each line as it comes, and may return "stop" to pull the plug.
+    One refusal is waited for; after another one, YouTube is left alone for the rest of the test."""
+    arguments, begun, out = [*map(str, arguments), "--yes", "--json"], time.time(), []
+    errors = open(FOLDER / "errors.txt", "w+b")
+    process = subprocess.Popen([*COMMAND, *arguments], stdout=subprocess.PIPE, stderr=errors, stdin=subprocess.DEVNULL, env=surroundings(), cwd=FILES)
+    code, refused = None, False
+    for line in process.stdout:
+        line = line.decode("utf-8", "replace")
+        out.append(line)
+        event = json.loads(line) if line.startswith("{") else {}
+        if event.get("event") == "wait" and event["reason"] == "youtube_refusing":
+            waited = state().get("waited", 0)
+            state(waited=waited + event["seconds"])
+            if waited + event["seconds"] > PATIENCE:
+                refused = True
+                stop(process)
+                break
+            print(f"         YouTube refuses. yt2md waits {event['seconds'] / 60:.0f} minutes by itself, and so does this test.", flush=True)
+        if watch and watch(event) == "stop" or time.time() - begun > timeout:
+            stop(process)
+            code = "stopped by the test"
+            break
+    code = code if code is not None else process.wait(60)
+    errors.seek(0)
+    done = Ran(arguments, code, "".join(out), errors.read().decode("utf-8", "replace"), time.time() - begun)
+    errors.close()
+    if refused or done.code == 4:
+        state(youtube="YouTube refused this connection again, so it is left alone.")
+        raise NotSeen(f"YouTube refused. {len(done.event('video'))} videos were done before it.")
+    return done
+
+
+def about(file: Path) -> dict:
+    """What a file made from a real video holds. Fails when something is not as the README promises."""
+    said = file.read_text(encoding="utf-8")
+    lines, body = said.splitlines(), re.split(r"\n## (?:Description|Video details)\n", said)[0]
+    twins = str.maketrans('<>:"/\\|?*', "＜＞：＂⧸⧹｜？＊")
+    assert lines[0].startswith("# ") and re.sub(r" \(\d+\)$", "", file.stem)[:60] == lines[0][2:].translate(twins)[:60], f"{file.name} does not have the title of the video"
+    assert re.fullmatch(r"Source: https://www\.youtube\.com/watch\?v=[\w-]{11}", lines[4]), f"no link in line 5: {lines[:6]}"
+    assert "comments (" not in said and "in the playlist" not in lines[2] and not re.search(r"^\W*\d+:\d\d", body, re.M), "comments, playlist data or times are in the file"
+    captions = re.search(r"^- Captions: (.*), (.*)$", said, re.M)
+    found = {"words": len(body.split()), "chapters": body.count("\n## "), "language": captions[1], "captions": captions[2], "date": "- Uploaded: " in said, "length": "- Length: " in said}
+    assert found["words"] > 100 and found["date"] and found["length"], found
+    return found
+
+
+def describe(file: Path) -> str:
+    a = about(file)
+    return f"{file.name}: {a['words']} words, {a['chapters']} chapters, captions {a['language']}, {a['captions']}"
+
+
+# --- test: links, saving, files ---------------------------------------------------------------
+
+def test_basics() -> None:
+    def guide(note):
+        done = yt2md("guide").is_code(0)
+        assert "instructions for an AI assistant" in done.out and len(done.out) > 5000
+        assert "surfsense" in yt2md("--help").is_code(0).out
+        note(yt2md("--version").is_code(0).out.strip())
+    attempt("The tool", "The guide, the help and the version", guide)
+
+    def doctor(note):
+        told = yt2md("doctor", "--json").is_code(0).events[0]
+        assert told["ok"], told
+        note(json.dumps({**told["system"], **told["parts"]}))
+    attempt("The tool", "The self-check", doctor)
+
+    def mistakes(note):
+        for arguments, code, kind in ((["nonsense"], 2, "not_a_link"), (["status", "--to", "x"], 2, "input"), (["surfsense", "dance"], 2, "input"), (["resume", "r99"], 2, "input"),
+                                      (["move", "nothing like this", "--to", "x"], 2, "not_found"), (["organize", "{broken"], 2, "bad_plan"), (["--limit", "0", NETWORKS], 2, "input")):
+            error = yt2md(*arguments, "--json").is_code(code).event("error")[0]
+            assert error["kind"] == kind and len(error["message"]) > 20, (arguments, error)
+        note("7 mistakes, each with the right code, kind and explanation")
+    attempt("The tool", "Mistakes are explained, not crashed on", mistakes)
+
+
+def test_links() -> None:
+    (FILES / "notes.txt").write_bytes(b"\xef\xbb\xbf" + LINKS.replace("\n", "\r\n").encode("utf-8"))  # as Notepad saves it
+
+    def real(note):
+        done = yt2md("check", "--file", "notes.txt", "--json").is_code(3)
+        found = done.event("link")
+        if any(f["kind"] == "not_checked" for f in found):
+            raise NotSeen("YouTube's preview service did not answer: " + found[0]["message"])
+        for f in found:
+            note(f"{f['state']:<7} {f['kind'] or f['what']:<14} {f['text'][:75]}" + (f"  = {f['title'][:60]}" if f["title"] else ""))
+        assert [f["kind"] or f["state"] for f in found] == EXPECTED
+        assert done.event("checked")[0]["next"][0]["run"].count("https://") == 4
+    attempt("Links", "13 real links in a messy text: which work, which do not, and why", real)
+
+    def ways(note):
+        assert [e["state"] for e in yt2md("check", "-", "--json", given=f"piped https://youtu.be/{MATHS}").is_code(0, 3).event("link")] in (["works"], ["unsure"])
+        assert yt2md("check", LINKS, "--offline", "--json").is_code(3).event("checked")[0]["broken"] == 7
+        assert yt2md("check", "no link in here", "--json").is_code(2).event("error")[0]["kind"] == "no_links"
+        note("typed, piped and from a file; also without asking YouTube")
+    attempt("Links", "The other ways to give a text", ways)
+
+
+def test_saving() -> None:
+    def one(note):
+        save(f"https://youtu.be/{LANGUAGES}", "--out", FILES, "--folder", "Videos/One: a test").is_code(0)
+        file = next((FILES / "Videos" / "One： a test").glob("*.md"))
+        note(describe(file))
+        assert about(file)["language"] == "English", "the wrong language was chosen"
+    attempt("YouTube", "One video, into folders of our own, with captions in the spoken language", one, needs="youtube")
+
+    def language(note):
+        save(f"https://youtu.be/{LANGUAGES}", "--out", FILES, "--folder", "Videos/Arabic", "--lang", "ar").is_code(0)
+        file = next((FILES / "Videos/Arabic").glob("*.md"))
+        note(describe(file))
+        assert about(file)["language"] == "Arabic" and len(list((FILES / "Videos" / "One： a test").glob("*.md"))) == 1
+    attempt("YouTube", "The same video again in another language", language, needs="youtube")
+
+    def interrupted(note):
+        seen = {}
+
+        def watch(event):
+            if event.get("event") == "video" and event["done"] == 1:
+                now = yt2md("status", "--json").event("now")[0]
+                seen["now"] = {k: now.get(k) for k in ("doing", "done", "to_do", "seconds_left")}
+                seen["second"] = yt2md(f"https://youtu.be/{MATHS}", "--yes", "--json").code
+            return "stop" if event.get("event") == "video" and event["done"] == 2 else None
+        done = save(NETWORKS, "--limit", "4", "--out", FILES, "--folder", "Courses/Neural networks", watch=watch)
+        assert done.code == "stopped by the test", done.out[-500:]
+        note(f"while it ran, status said {json.dumps(seen['now'])}, and a second yt2md ended with code {seen['second']}")
+        assert seen["now"]["doing"] and seen["now"]["to_do"] == 4 and seen["second"] == 5
+        assert yt2md("status", "--json").event("now")[0]["doing"] is None, "a stopped run still counts as running"
+        number = next(r for r in yt2md("status", "--json").event("run") if r["title"] == "Neural networks")
+        done = save("resume", number["run"], "--limit", "2").is_code(0)
+        files = sorted((FILES / "Courses/Neural networks").glob("*"))
+        note(f"after it was killed at the second video, resume got {len(done.event('video'))} more in {done.seconds:.0f} s")
+        for file in files:
+            note(describe(file))
+        assert len(files) == 4 and all(f.suffix == ".md" for f in files), [f.name for f in files]
+        assert all(v["seconds_left"] >= 0 and v["percent"] for v in done.event("video")) and done.event("end")[0]["next"]
+    attempt("YouTube", "A playlist into nested folders: watched, killed in the middle, continued", interrupted, needs="youtube")
+
+    def mixed(note):
+        done = save(f"Get https://youtu.be/{MATHS} and https://www.youtube.com/watch?v=aaaaaaaaaaa and https://vimeo.com/1", "--out", FILES, "--folder", "Videos").is_code(3)
+        note(f"links: {[(e['state'], e['kind']) for e in done.event('link')]}")
+        note(describe(next((FILES / "Videos").glob("*.md"))))
+    attempt("YouTube", "Several links at once: the broken ones are left out and named", mixed, needs="youtube")
+
+    def impossible(note):
+        both = yt2md(f"https://www.youtube.com/watch?v={FIRST}&list={NETWORKS.split('=')[1]}", "--yes", "--json").is_code(2).event("error")[0]
+        gone = save("https://www.youtube.com/playlist?list=PLzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").is_code(2).event("error")[0]
+        note(f"both in one link: {both['message']}")
+        note(f"no such playlist: {gone['message']}")
+        many = yt2md("https://www.youtube.com/@3blue1brown", "--yes", "--json").is_code(2).event("error")[0]
+        assert many["kind"] == "channel"
+    attempt("YouTube", "Links that cannot be saved", impossible, needs="youtube")
+
+    def automatic(note):
+        if not WINDOWS:
+            raise NotSeen("only with the installed tool")
+        done = subprocess.run([HOME / "tools/yt2md/Scripts/python.exe", "-X", "utf8", Path(__file__).with_name("captions.py"), FOLDER / "cache"], capture_output=True, encoding="utf-8", errors="replace", timeout=600)
+        if "Blocked" in done.stderr:
+            state(youtube="YouTube refused this connection again, so it is left alone.")
+            raise NotSeen("YouTube refused.")
+        note(done.stdout.strip())
+        assert done.returncode == 0, done.stderr[-900:]
+    attempt("YouTube", "Automatic captions, and the backup tool", automatic, needs="youtube")
+
+
+def samples(name: str = "Samples") -> Path:
+    """Files of our own, so folders and SurfSense can be tested whatever YouTube does."""
+    folder = FILES / name
+    if not folder.exists():
+        (folder / "Week 1" / "Extra").mkdir(parents=True)
+        for name, said in {"Plants.md": "# How plants make food\n\nA plant needs light, water and air. The work happens in the leaf, in tiny green parts called chloroplasts.",
+                           "Week 1/गणित का परिचय.md": "# गणित का परिचय\n\nगणित संख्याओं और आकृतियों का अध्ययन है। यह विज्ञान की भाषा है।",
+                           "Week 1/Extra/What is a set？ ｜ Part 1 & 2.md": "# What is a set? | Part 1 & 2\n\nA set holds things, such as numbers. The empty set holds nothing at all."}.items():
+            (folder / name).write_text(said + "\n", encoding="utf-8")
+    return folder
+
+
+def test_files() -> None:
+    folder = samples()
+
+    def moving(note):
+        done = yt2md("move", folder / "Plants.md", "--to", "Biology/Leaves: basics", "--json").is_code(0)
+        file = Path(done.event("file")[0]["file"])
+        assert file == folder / "Biology" / "Leaves： basics" / "Plants.md" and file.is_file(), file
+        plan = FILES / "plan.json"
+        plan.write_text(json.dumps({"All/Hindi": [str(folder / "Week 1/गणित का परिचय.md")], "All/Leaves": [str(file)]}, ensure_ascii=False), encoding="utf-8-sig")
+        done = yt2md("organize", "plan.json", "--out", FILES / "Sorted", "--json").is_code(0)
+        assert (FILES / "Sorted/All/Hindi/गणित का परिचय.md").is_file() and (FILES / "Sorted/All/Leaves/Plants.md").is_file()
+        plan.write_text(json.dumps({"Other": [str(FILES / "Sorted/All/Leaves/Plants.md"), "no such thing"]}), encoding="utf-8")
+        wrong = yt2md("organize", "plan.json", "--json").is_code(2).event("error")[0]
+        assert "Nothing was moved" in wrong["message"] and (FILES / "Sorted/All/Leaves/Plants.md").is_file()
+        note("one by one and with a plan, with Hindi names and a colon; a plan with a mistake changed nothing")
+    attempt("Folders", "Filing files in nested folders", moving)
+
+    def known(note):
+        listed = {f["video"]: f for f in yt2md("files", "--json").is_code(0).event("file")}
+        if FIRST not in listed:
+            raise NotSeen("no video of the playlist was saved")
+        yt2md("move", FIRST, "--to", "Week 1/First", "--json").is_code(0)
+        after = {f["video"]: f for f in yt2md("files", "--json").event("file")}
+        assert Path(after[FIRST]["file"]).parent == FILES / "Courses/Neural networks/Week 1/First", after[FIRST]
+        note(f"{len(after)} saved files are known; the moved one is found in its new folder")
+        Path(after[FIRST]["file"]).unlink()
+        yt2md("rebuild", FILES / "Courses/Neural networks", "--yes").is_code(0)
+        assert Path(after[FIRST]["file"]).is_file(), "rebuild did not bring the deleted file back"
+        note("a file deleted by hand came back from saved data, in the right folder, without YouTube")
+    attempt("Folders", "What was saved stays known after moving, and can be made again", known)
+
+    def remembering(note):
+        yt2md("remember", "study", FILES / "Study", "--json").is_code(0)
+        yt2md("move", FILES / "Sorted/All/Leaves/Plants.md", "--to", "study/2026", "--json").is_code(0)
+        assert (FILES / "Study/2026/Plants.md").is_file()
+        assert "study" in [e["name"] for e in yt2md("remember", "--json").event("remembered")]
+        yt2md("forget", "study").is_code(0)
+        assert yt2md("remember", "--json").event("remember")[0]["count"] == 0
+        note("a name was remembered, used with a folder in it, and forgotten")
+    attempt("Folders", "Remembering a folder by a name", remembering)
+
+
+# --- test: SurfSense -----------------------------------------------------------------------------
+
+def surfsense_address() -> str | None:
+    place = state().get("surfsense")
+    try:
+        address = (Path(place or Path.home() / ".surfsense") / "api-url").read_text(encoding="utf-8").strip()
+        ask("GET", "/health", address=address)
+        return address
+    except Exception:
+        return None
+
+
+def ask(method: str, path: str, body: dict | None = None, *, address: str | None = None):
+    """SurfSense's own service, only for the workspace of this test and to list the others."""
+    address = address or surfsense_address()
+    assert address and re.match(r"http://(127\.0\.0\.1|localhost):\d+$", address), "SurfSense is not open"
+    request = urllib.request.Request(address + path, data=json.dumps(body).encode() if body else None, method=method, headers={"Content-Type": "application/json"} if body else {})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=60) as answer:
+        said = answer.read()
+        return json.loads(said) if said else None
+
+
+def others() -> dict:
+    """A fingerprint of every workspace but ours: how much is in it, and whether anything changed."""
+    from_status = yt2md("surfsense", "--json").is_code(0).event("surfsense")[0]
+    data, mine, result = Path(from_status["folder"]) / "surfsense.db", (state().get("workspace") or {}).get("id"), {}
+    closed = not data.with_name("surfsense.db-wal").exists()
+    db = sqlite3.connect(f"{data.as_uri()}?mode=ro{'&immutable=1' if closed else ''}", uri=True)
+    for (number,) in db.execute("SELECT id FROM workspaces ORDER BY id").fetchall():
+        if number != mine:
+            folders = db.execute("SELECT id, parent_id, name FROM folders WHERE workspace_id = ? AND state IN ('ready', 'placeholder') ORDER BY id", (number,)).fetchall()
+            sources = db.execute("SELECT id, title, folder_id, dedup_key, length(content) FROM documents WHERE workspace_id = ? ORDER BY id", (number,)).fetchall()
+            result[str(number)] = {"folders": len(folders), "sources": len(sources), "print": hashlib.sha256(repr((folders, sources)).encode()).hexdigest()[:16]}
+    db.close()
+    return result
+
+
+def test_surfsense() -> None:
+    def found(note):
+        told = yt2md("surfsense", "--json")
+        if told.code == 5:
+            state(no_surfsense="SurfSense's data folder was not found.")
+            raise NotSeen(told.event("error")[0]["message"])
+        told = told.is_code(0).event("surfsense")[0]
+        state(surfsense=str(_fixed(Path(told["folder"]))))
+        note(f"found without being told: {told['folder']}, open: {told['open']}, reads the {told['reads']}")
+        assert told["reads"] == "database", "the database of this version of SurfSense cannot be read"
+        note(f"{len(told['workspaces'])} workspaces, with {sum(w['sources'] for w in told['workspaces'])} sources in {sum(w['folders'] for w in told['workspaces'])} folders")
+        assert "Your data > Open folder" in yt2md("surfsense", "find").is_code(0).out
+        inside = next((p for w in told["workspaces"] for p in (Path(w["path"]) / "agent/text", Path(w["path"]) / "agent", Path(w["path"])) if p.is_dir()), None)
+        if inside:
+            kept = yt2md("remember", "surfsense", inside, "--json").is_code(0).event("remembered")[0]
+            assert kept["workspace_in_path"] and Path(kept["value"]) == Path(state()["surfsense"]), kept
+            yt2md("forget", "surfsense").is_code(0)
+            note(f"also found from a folder deep inside: ...{str(inside)[len(told['folder']):]}")
+        if not told["open"]:
+            state(surfsense_closed="SurfSense was not open.")
+    attempt("SurfSense", "Finding it, and reading its database", found)
+
+    def workspace(note):
+        name = f"yt2md test {secrets.token_hex(3)}"
+        made = ask("POST", "/workspaces", {"name": name})
+        state(workspace={"id": made["id"], "name": name})
+        state(others=others())
+        note(f'the test made its own workspace, "{name}", number {made["id"]}. Fingerprints of {len(state()["others"])} others were taken')
+        yt2md("remember", "workspace", name, "--json").is_code(0)
+        assert yt2md("surfsense", "tree", "--json").is_code(0).event("tree")[0] | {"next": 0} == {"event": "tree", "workspace": made["id"], "folders": 0, "sources": 0, "next": 0}
+    needs = "no_surfsense" if state().get("no_surfsense") else "surfsense_closed"
+    attempt("SurfSense", "A workspace only for this test, and remembering it", workspace, needs=needs)
+    if not state().get(needs) and not state().get("workspace"):
+        state(surfsense_closed="The test workspace could not be made.")
+
+    def folders(note):
+        done = yt2md("surfsense", "mkdir", "Course/Week 1/गणित: भाग १", "course/WEEK 2", "--json").is_code(0)
+        assert [len(f["made"]) for f in done.event("folder")] == [3, 1], done.out
+        deep = yt2md("surfsense", "mkdir", "1/2/3/4/5/6/7/8/9", "--json").is_code(2).event("error")[0]
+        assert deep["kind"] == "too_deep"
+        note("folders in folders, Hindi, capitals that make no difference, and the limit of 8 levels")
+    attempt("SurfSense", "Making nested folders", folders, needs=needs)
+
+    def adding(note):
+        done = yt2md("surfsense", "add", samples("For SurfSense"), "--to", "Samples", "--wait", "--json", timeout=1200)
+        states = [(r["status"], r["error"]) for r in done.event("read")]
+        note(f"SurfSense read {len(states)} files in {done.seconds:.0f} s: {states}")
+        done.is_code(0)
+        assert done.event("added")[0]["added"] == 3 and {s for s, _ in states} == {"ready"}
+        again = yt2md("surfsense", "add", samples("For SurfSense"), "--to", "samples", "--json").is_code(0)
+        assert {s["result"] for s in again.event("source")} == {"already_there"}
+        one = next(samples("For SurfSense").rglob("*.md"))
+        elsewhere = yt2md("surfsense", "add", one, "--to", "Somewhere else", "--json").is_code(3).event("source")[0]
+        assert elsewhere["result"] == "elsewhere", elsewhere
+        note("a folder went in with the folders in it; a second time nothing was added twice, not even into another folder")
+        (FILES / "strange.xyz").write_text("x")
+        refused = yt2md("surfsense", "add", FILES / "strange.xyz", "--json").is_code(3).event("source")[0]
+        note(f"a file it cannot read was refused: {refused.get('message')}")
+        assert refused["result"] == "refused"
+    attempt("SurfSense", "Adding a folder, waiting until it is read, and no duplicates", adding, needs=needs)
+
+    def looking(note):
+        tree = yt2md("surfsense", "tree", "--json").is_code(0)
+        there = {s["title"]: s for s in tree.event("source")}
+        title = "What is a set？ ｜ Part 1 & 2.md"
+        assert title in there and Path(there[title]["file"]).is_file(), list(there)
+        for words, extra, hits in (("empty NUMBERS", [], 1), ('"holds nothing"', [], 1), ("नothing like this", [], 0), ("empty", ["--folder", "Course"], 0), ("empty", ["--folder", "samples"], 1), ("गणित विज्ञान", [], 1)):
+            found = yt2md("surfsense", "search", words, *extra, "--json").is_code(0 if hits else 3).event("hit")
+            assert len(found) == hits, (words, extra, found)
+        text = yt2md("surfsense", "read", there[title]["id"], "--json").is_code(0).event("text")[0]["text"]
+        assert "The empty set holds nothing at all." in text
+        note(f"tree: {len(there)} sources; search by words, by phrase and by folder; the text of a source")
+    attempt("SurfSense", "Looking: tree, search, read", looking, needs=needs)
+
+    def everything(note):
+        there = {s["title"]: s for s in yt2md("surfsense", "tree", "--json").is_code(0).event("source")}
+        number = there["What is a set？ ｜ Part 1 & 2.md"]["id"]
+        plan = {"Course/Week 2": [str(number)]}
+        real = [f for f in yt2md("files", "--json").event("file") if f["run"]]
+        for i, f in enumerate(real):
+            plan.setdefault(f"Course/Week {i % 2 + 1}/Lectures", []).append(f["video"] if [g["video"] for g in real].count(f["video"]) == 1 else f["file"])
+        (FILES / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        done = yt2md("surfsense", "organize", "plan.json", "--wait", "--json", timeout=2400)
+        note(f"plan: {json.dumps({k: len(v) for k, v in plan.items()})}; SurfSense read {len(done.event('read'))} files in {done.seconds:.0f} s")
+        done.is_code(0)
+        folder = {s["title"]: s["folder"] for s in yt2md("surfsense", "tree", "--json").event("source")}
+        assert folder["What is a set？ ｜ Part 1 & 2.md"].lower() == "course/week 2", folder
+        for f in real:
+            assert "Lectures" in folder[Path(f["file"]).name], (f["title"], folder)
+        if real:
+            assert all(f["surfsense"] for f in yt2md("files", "--json").event("file") if f["run"]), "files does not say where SurfSense has them"
+            hit = yt2md("surfsense", "search", "the", "--folder", "Course", "--limit", "5", "--json").event("hit")
+            note(f"{len(real)} real videos are in SurfSense, and searching them finds {len(hit)} of at most 5")
+        else:
+            note("NOT SEEN with real videos: none were saved")
+        moved = yt2md("surfsense", "move", number, "--to", "Course", "--json").is_code(0).event("source")[0]
+        assert moved["result"] == "moved"
+    attempt("SurfSense", "One plan that adds real videos and moves a source, in nested folders", everything, needs=needs)
+
+    def one_go(note):
+        done = save(f"https://youtu.be/{MATHS}", "--out", FILES, "--folder", "Videos", "--surfsense", "One go/Maths").is_code(0, 3)
+        results = [s["result"] for s in done.event("source")]
+        note(f"after saving: {results}")
+        assert results and results[0] in ("added", "elsewhere")
+    attempt("SurfSense", "Saving and adding in one command", one_go, needs="youtube" if state().get("youtube") else needs)
+
+    def untouched(note):
+        now = others()
+        assert now == state()["others"], f"before {state()['others']}, now {now}"
+        note(f"the {len(now)} other workspaces are exactly as before: {[(o['folders'], o['sources']) for o in now.values()]} folders and sources")
+    attempt("SurfSense", "Your own workspaces were not touched", untouched, needs=needs)
+
+
+def _fixed(data: Path) -> Path:
+    return data if (data / "electron").is_dir() or (data / "api-url").exists() else Path.home() / ".surfsense"
+
+
+def delete_workspace(note) -> None:
+    """Only the one this test made: its number and its random name must both be right."""
+    mine = state().get("workspace")
+    if not mine:
+        return note("the test had not made one")
+    if not surfsense_address():
+        raise RuntimeError(f'SurfSense is closed, so the workspace "{mine["name"]}" is still there. Open SurfSense and run finish again, or delete that workspace by hand.')
+    now = next((w for w in ask("GET", "/workspaces") if w["id"] == mine["id"]), None)
+    if now:
+        assert now["name"] == mine["name"], f"workspace {mine['id']} has another name now, so it was left alone"
+        ask("DELETE", f"/workspaces/{mine['id']}")
+        assert mine["id"] not in [w["id"] for w in ask("GET", "/workspaces")]
+    before = state().get("others")
+    state(workspace=None)
+    assert others() == before, "another workspace is not as before"
+    note(f'"{mine["name"]}" is gone, with its files. The {len(before)} others are exactly as before')
+
+
+def closed() -> None:
+    if state().get("no_surfsense") or state().get("surfsense_closed") and not surfsense_address():
+        print("SurfSense was not there from the start, so there is nothing to close.")
+        return
+    attempt("SurfSense", "The test workspace is deleted again", delete_workspace)
+    print("\n>>> PLEASE CLOSE SURFSENSE NOW (its window, and its symbol near the clock). Waiting up to 5 minutes. <<<\n", flush=True)
+    if os.environ.get("YT2MD_TEST_SIGNAL"):
+        Path(os.environ["YT2MD_TEST_SIGNAL"]).write_text("close")
+    end = time.time() + 300
+    while surfsense_address() and time.time() < end:
+        time.sleep(1)
+
+    def while_closed(note):
+        if surfsense_address():
+            raise NotSeen("SurfSense was not closed.")
+        time.sleep(5)
+        told = yt2md("surfsense", "--json").is_code(0).event("surfsense")[0]
+        assert told["open"] is False and told["reads"] == "database" and others() == state()["others"], told
+        number = max(told["workspaces"], key=lambda w: w["sources"])["id"]
+        tree = yt2md("surfsense", "tree", "--workspace", number, "--json").is_code(0).event("tree")[0]
+        note(f"looking works: {tree['sources']} sources in {tree['folders']} folders were listed, and nothing of it is in this report")
+        refused = yt2md("surfsense", "mkdir", "X", "--workspace", number, "--json").is_code(6).event("error")[0]
+        assert refused["kind"] == "surfsense_closed"
+        note(f"changing does not: {refused['message']}")
+    attempt("SurfSense", "While it is closed: looking works, changing says why not", while_closed)
+    print("\nYou may open SurfSense again.\n", flush=True)
+
+
+# --- prepare and finish: this computer ---------------------------------------------------------------
+
+def looks_like_older() -> dict:
+    """An earlier yt2md, wherever it left something."""
+    from pc import powershell, running, shortcuts_in, user_path
+    command = HOME / "bin/yt2md.exe"
+    version = None
+    if command.is_file():
+        done = subprocess.run([command, "--version"], capture_output=True, encoding="utf-8", errors="replace", env=surroundings(), timeout=120)
+        version = done.stdout.strip() if done.returncode == 0 else "broken"
+    elsewhere = [p for p in powershell("Get-Command yt2md -All -ErrorAction SilentlyContinue | ForEach-Object Source").splitlines() if p.strip() and not p.lower().startswith(str(HOME).lower())]
+    return {"folder": HOME.exists(), "version": version, "shortcuts": [str(f / "yt2md.lnk") for f in shortcuts_in() if (f / "yt2md.lnk").exists()], "in PATH": "yt2md" in user_path()[0].lower(),
+            "running": running(HOME), "elsewhere": elsewhere}
+
+
+def keep_old_data(note) -> None:
+    """Progress and settings of somebody's own runs are copied out before the old version goes."""
+    kept = [HOME / n for n in ("runs", "raw", "memory.json", "settings.json") if (HOME / n).exists() and (not (HOME / n).is_dir() or any((HOME / n).iterdir()))]
+    if not any(k.name in ("runs", "memory.json") for k in kept):
+        return note("it had no saved progress")
+    target = Path.home() / f"yt2md-old-data-{time.strftime('%Y%m%d-%H%M%S')}"
+    target.mkdir()
+    for item in kept:
+        shutil.copytree(item, target / item.name) if item.is_dir() else shutil.copy2(item, target / item.name)
+
+    def size(folder: Path) -> list:
+        return sorted((str(p.relative_to(folder)), p.stat().st_size) for p in folder.rglob("*") if p.is_file())
+    for item in kept:
+        assert not item.is_dir() or size(item) == size(target / item.name), f"{item.name} was not copied completely"
+    state(old_data=str(target))
+    note(f"its progress and settings were copied to {target}, {sum(s for _, s in size(target)) / 1e6:.1f} MB, and stay there")
+
+
+def remove_yt2md(note, *, data: bool) -> None:
+    from pc import running, until
+    command = HOME / "bin/yt2md.exe"
+    if command.is_file():
+        done = subprocess.run([command, "uninstall", "--yes"], capture_output=True, encoding="utf-8", errors="replace", env=surroundings(), timeout=120, cwd=FOLDER)
+        note(f"yt2md uninstall ended with code {done.returncode}: {done.stdout.strip().splitlines()[-1] if done.stdout.strip() else done.stderr[-300:]}")
+        with contextlib.suppress(AssertionError):
+            until(lambda: not (HOME / "bin").exists() and not (HOME / "tools").exists() and not running(HOME), 90)
+    if HOME.exists() and data:
+        # Only what yt2md is known to make. Something else in there would stay, and be reported.
+        for name in ("runs", "raw", "logs", "cache", "bin", "uv", "tools", "python"):
+            shutil.rmtree(HOME / name, ignore_errors=True)
+        for name in ("source", "yt2md-home", "settings.json", "memory.json", "now.json", "lock", "refused", "uv-installer.ps1"):
+            (HOME / name).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            HOME.rmdir()
+    left = looks_like_older()
+    assert not left["folder"] and not left["shortcuts"] and not left["in PATH"] and not left["running"], f"something is left: {left}"
+
+
+def prepare(address: str, source: str) -> None:
+    from pc import places, powershell, user_path
+    from terminal import Terminal
+    FILES.mkdir(exist_ok=True)
+    state(began=time.strftime("%Y-%m-%d %H:%M:%S"), source=source, free=shutil.disk_usage(Path.home()).free)
+
+    def computer(note):
+        note(powershell("$o = Get-CimInstance Win32_OperatingSystem; \"$($o.Caption) $($o.Version), $env:PROCESSOR_ARCHITECTURE\""))
+        note(powershell("$d = Get-MpComputerStatus -ErrorAction SilentlyContinue; \"Defender watching: $($d.RealTimeProtectionEnabled), Smart App Control: $($d.SmartAppControlState), "
+                        "antivirus: $((Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue).displayName -join ', ')\""))
+        note(f"scripts allowed: {powershell('Get-ExecutionPolicy')}, free space: {state()['free'] / 1e9:.1f} GB")
+    attempt("Preparing", "What this computer is", computer)
+
+    old = looks_like_older()
+    if old["running"]:
+        raise SystemExit("yt2md is running right now. Let it finish or close it, then start again. Nothing was changed.")
+
+    def earlier(note):
+        note(f"found: {json.dumps(old)}")
+        if not any((old["folder"], old["shortcuts"], old["in PATH"])):
+            note("no earlier version")
+        else:
+            keep_old_data(note)
+            remove_yt2md(note, data=True)
+            note("removed")
+        for other in old["elsewhere"]:
+            note(f"NOT removed, because the yt2md installer did not put it there: {other}")
+        path = user_path()
+        state(path=[path[0], path[1]], places={str(k): sorted(v) for k, v in places().items()})
+    attempt("Preparing", "Looking for an earlier version, and removing it", earlier)
+    if "path" not in state():
+        raise SystemExit("The earlier version could not be removed completely, so nothing new was installed. See above.")
+
+    def install(note):
+        t = Terminal(["cmd.exe"], {**surroundings(), "YT2MD_SOURCE": source, "YT2MD_NO_START": "1"}, cwd=FILES, columns=160)
+        t.type(f'powershell -ExecutionPolicy Bypass -c "irm {address}/install.ps1 | iex"').expect("Checking your computer", 90).expect("Everything is in order", 900).expect("Next time:", 30)
+        t.expect("files>", 30).type("exit").end(60)
+        note(f"{yt2md('--version').is_code(0).out.strip()}, {sum(p.stat().st_size for p in HOME.rglob('*') if p.is_file()) / 1e6:.0f} MB")
+        now = looks_like_older()
+        assert len(now["shortcuts"]) == 2 and now["in PATH"], now
+        for shell in ("cmd.exe", "powershell.exe"):
+            t = Terminal([shell, *(["-NoLogo", "-NoProfile"] if shell != "cmd.exe" else [])], surroundings(), cwd=FILES, columns=160)
+            t.type("yt2md --version").expect(yt2md("--version").out.strip(), 60).type("exit").end(30)
+        note("a new Command Prompt and a new PowerShell know the command; both shortcuts are there")
+    attempt("Preparing", "Installing the new version with the line from the README", install)
+    if not Path(COMMAND[0]).is_file():
+        raise SystemExit("yt2md could not be installed. Run finish, and pass the report on.")
+
+
+def finish() -> None:
+    from pc import OURS, places, running, user_path
+
+    if state().get("workspace"):
+        attempt("Clearing up", "The test workspace is deleted again", delete_workspace)
+
+    def update(note):
+        yt2md("update", timeout=900).is_code(0)
+        yt2md("doctor").is_code(0)
+        note("update and self-check")
+    if Path(COMMAND[0]).is_file():
+        attempt("The tool", "yt2md update", update)
+
+    def removed(note):
+        remove_yt2md(note, data=True)
+        path = user_path()
+        if "path" in state():
+            assert [path[0], path[1]] == state()["path"], "PATH is not as it was"
+            before = {k: set(v) for k, v in state()["places"].items()}
+            left = {k: sorted(n for n in names - before.get(k, set()) if OURS.search(n) and not n.startswith(("yt2md-old-data", "yt2md-test"))) for k, names in ((str(k), v) for k, v in places().items())}
+            left = {k: v for k, v in left.items() if v}
+            assert not left, f"left behind: {left}"
+        assert not running(HOME)
+        note("the tool, its folder, both shortcuts and the PATH entry are gone, nothing of it is running, and no other traces were found")
+    attempt("Clearing up", "Removing yt2md, and looking for anything left behind", removed)
+    report()
+
+
+def report() -> None:
+    known, notes = state(), [json.loads(line) for line in RECORD.read_text(encoding="utf-8").splitlines()] if RECORD.exists() else []
+    count = {r: sum(n["result"] == r for n in notes) for r in ("PASS", "FAIL", "NOT SEEN", "SKIPPED")}
+    lines = ["# yt2md: report of the complete test", "",
+             f"- Result: **{'FAILED' if count['FAIL'] else 'passed'}**. " + ", ".join(f"{v} {k.lower()}" for k, v in count.items()),
+             f"- Began {known.get('began')}, ended {time.strftime('%Y-%m-%d %H:%M:%S')}", f"- Version tested: {known.get('source', '').split('/archive/')[-1].split('.zip')[0]}",
+             f"- YouTube made yt2md wait: {known.get('waited', 0) / 60:.0f} minutes", f"- Free space before and after: {known.get('free', 0) / 1e9:.2f} GB, {shutil.disk_usage(Path.home()).free / 1e9:.2f} GB (the test's own folder goes last)"]
+    if known.get("old_data"):
+        lines.append(f"- Kept from the earlier version: {masked(known['old_data'])}")
+    lines += ["", "| Result | Area | What was tried | Seconds |", "|---|---|---|---|"]
+    lines += [f"| {n['result']} | {n['group']} | {n['name']} | {n['seconds']:.0f} |" for n in notes]
+    lines += ["", "## What was seen"]
+    for n in notes:
+        lines += ["", f"### {n['result']}: {n['name']}", *(f"- {line}" for note in n["notes"] for line in [note.replace("\n", "\n  ")])]
+        if n["commands"]:
+            lines += ["", "```", *n["commands"], "```"]
+    own = FOLDER / "agent-notes.md"
+    lines += ["", "## What the AI assistant tried by itself", "", masked(own.read_text(encoding="utf-8", errors="replace")) if own.exists() else "Nothing was written down."]
+    (FOLDER / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"\n{', '.join(f'{v} {k}' for k, v in count.items())}")
+    sys.exit(bool(count["FAIL"]))
+
+
+def test() -> None:
+    FILES.mkdir(exist_ok=True)
+    for part in (test_basics, test_links, test_saving, test_files, test_surfsense):
+        part()
+
+
+if __name__ == "__main__":
+    sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent)]
+    part = sys.argv[1]
+    if part == "prepare":
+        prepare(*sys.argv[2:4])
+    else:
+        {"test": test, "closed": closed, "finish": finish, "report": report}[part]()
