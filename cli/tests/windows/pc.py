@@ -169,13 +169,21 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
         note("antivirus: " + powershell("$d = Get-MpComputerStatus -ErrorAction SilentlyContinue; \"Defender watching: $($d.RealTimeProtectionEnabled), Smart App Control: $($d.SmartAppControlState)\""))
         note(f"Python before: {powershell('(Get-Command python -ErrorAction SilentlyContinue).Source') or 'none'}")
 
+    with step("Installing and removing where the folder's name has ë and Hindi, as some user names do"):
+        other = work / "Zoë गणित" / "yt2md"
+        t = shell("cmd.exe", YT2MD_HOME=str(other), YT2MD_NO_START="1").type(line)
+        t.expect("Everything is in order", 300).expect("Next time:", 30).expect(f"{work.name}>", 30).type("exit").end(30)
+        assert subprocess.run([other / "bin/yt2md.exe", "doctor"], capture_output=True, env=new_terminal(), timeout=120).returncode == 0
+        assert subprocess.run([other / "bin/yt2md.exe", "uninstall", "--yes"], capture_output=True, env=new_terminal(), timeout=120).returncode == 0
+        until(lambda: not other.exists(), 60)
+        assert user_path() == path_before, "PATH is not as it was"
+
     try:
         with step("Pasting the README's line into Command Prompt, then the first questions") as note:
             t = Terminal(["cmd.exe"], env, cwd=work, columns=160)
             t.type(line).expect("Checking your computer", 90).expect("Everything is in order", 600).expect("Start now?", 30).type()
             t.expect("Paste a YouTube playlist or video link", 60).type("https://vimeo.com/1").expect("not a YouTube link").expect("video link:").type("q")
-            t.expect(">").type("exit")
-            t.end(30)
+            t.expect(f"{work.name}>", 30).type("exit").end(30)
             size = sum(p.stat().st_size for p in HOME.rglob("*") if p.is_file())
             note(f"uses {size / 1e6:.0f} MB")
 
@@ -238,17 +246,24 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                 note(done.stdout.strip()[-400:])
                 assert json.loads(done.stdout.splitlines()[0])["saved"] == videos + 1
 
-        with step("Installing again while a window is open says so") as note:
-            t = Terminal([COMMAND], new_terminal(), cwd=work, columns=160).expect("Paste a YouTube", 60)
-            again = shell("cmd.exe").type(line).expect("Checking your computer", 90)
-            until(lambda: again.read(0.5) and False or re.search(r"seems to be open|Everything is in order", plain(again.screen)), 600)
-            note(re.search(r".*(?:seems to be open|Everything is in order).*", plain(again.screen))[0].strip())
-            t.kill()
-            again.kill()
+        with step("Installing or updating while a window is open changes nothing, and says why") as note:
+            t = Terminal([COMMAND], new_terminal(), cwd=work, columns=160).expect("Type Q at any question", 60)
+            try:
+                again = shell("cmd.exe").type(line).expect("Checking your computer", 90).expect("yt2md is open. Close its window", 60)
+                again.expect(f"{work.name}>").type("exit").end(30)
+                for name in (["update"], ["uninstall", "--yes"]):
+                    done = tool(*name)
+                    note(f"{name[0]}: exit code {done.returncode}, {(done.stdout + done.stderr).strip().splitlines()[-1]}")
+                    assert done.returncode and "already" in done.stdout + done.stderr, name[0]
+            finally:
+                t.kill()
+            until(lambda: not running(HOME))
+            done = tool("doctor")
+            assert done.returncode == 0, done.stdout + done.stderr
 
         with step("Installing over it, after closing the window"):
-            t = shell("powershell.exe", YT2MD_NO_START="1").type(line).expect("Everything is in order", 600).expect("Next time:", 30).type("exit")
-            t.end(60)
+            t = shell("powershell.exe", YT2MD_NO_START="1").type(line)
+            t.expect("Everything is in order", 300).expect("Next time:", 30).expect(f"{work.name}>", 30).type("exit").end(60)
 
         with step("yt2md update"):
             done = tool("update")
@@ -261,7 +276,7 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                 t = Terminal([COMMAND, "uninstall"], new_terminal(), cwd=work, columns=160)
                 t.expect("Remove yt2md", 60).type("y").expect("Also delete saved progress", 30).type("y").expect("untouched", 90)
                 t.end(60)
-            until(lambda: not HOME.exists(), 60)
+            until(lambda: not HOME.exists(), 90)
             assert files == ({p: p.stat().st_size for p in out.rglob("*.md")} if out.exists() else {}), "the user's files changed"
             assert user_path() == path_before, "PATH is not as it was"
             assert not running(HOME), "something is still running"

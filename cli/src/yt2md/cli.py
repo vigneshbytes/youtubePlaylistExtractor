@@ -96,6 +96,8 @@ class App:
             with self.alone():
                 return system.update(self.ui, self.home)
         if name == "uninstall":
+            with self.alone():
+                pass  # Windows would leave half of an open yt2md behind
             return self.uninstall()
         if name == "rebuild":
             with self.alone():

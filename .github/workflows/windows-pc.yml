@@ -19,6 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The branch must be pushed: run.ps1 downloads it, as it does on a private computer.
+      - name: Forbid scripts, as Windows does on a new private computer
+        shell: cmd
+        run: powershell -Command "Set-ExecutionPolicy Restricted -Scope CurrentUser -Force -ErrorAction SilentlyContinue; Get-ExecutionPolicy -List"
       - name: Everything run.ps1 does on a private computer
         shell: cmd
         run: powershell -ExecutionPolicy Bypass -File cli\tests\windows\run.ps1 -Branch ${{ github.ref_name }}

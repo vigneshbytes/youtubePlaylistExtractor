@@ -218,7 +218,7 @@ def _add_windows_path(folder: str) -> None:
             value, kind = winreg.QueryValueEx(key, "Path")
         except FileNotFoundError:
             value, kind = "", winreg.REG_EXPAND_SZ
-        winreg.SetValueEx(key, "Path", 0, kind, ";".join([folder, *(p for p in value.split(";") if p)]))
+        winreg.SetValueEx(key, "Path", 0, kind, f"{folder};{value}" if value else folder)
     # Tells Explorer, so terminals opened from now on know it.
     ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, None)
 
@@ -230,8 +230,11 @@ def remove_from_path(home: Path) -> None:
         with contextlib.suppress(OSError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
                                                           winreg.KEY_READ | winreg.KEY_WRITE) as key:
             value, kind = winreg.QueryValueEx(key, "Path")
-            kept = [p for p in value.split(";") if p and p.rstrip("\\").lower() != folder.lower()]
-            winreg.SetValueEx(key, "Path", 0, kind, ";".join(kept))
+            kept = ";".join(p for p in value.split(";") if p.rstrip("\\").lower() != folder.lower())
+            if kept:
+                winreg.SetValueEx(key, "Path", 0, kind, kept)
+            else:
+                winreg.DeleteValue(key, "Path")
         return
     for file in shell_files():
         try:
@@ -368,12 +371,14 @@ def uninstall(ui, home: Path, *, progress: bool) -> int:
     files = [home / name for name in ("source", paths.MARKER, "settings.json", "lock")]
     if os.name == "nt":
         # The files in use can only go once this program has ended.
-        lines = ["@echo off", "ping -n 4 127.0.0.1 >nul", *(f'rmdir /s /q "{f}"' for f in folders), *(f'del /q "{f}"' for f in files),
-                 *(f'rmdir "{f}" 2>nul' for f in (home / "runs", home / "raw", home)), 'del "%~f0"']
+        # The folder's name goes in a variable: cmd misreads names like Zoë or गणित inside a script.
+        lines = ["@echo off", "ping -n 4 127.0.0.1 >nul", *(f'rmdir /s /q "%YT2MD_GONE%\\{f.name}"' for f in folders), *(f'del /q "%YT2MD_GONE%\\{f.name}"' for f in files),
+                 'rmdir "%YT2MD_GONE%\\runs" 2>nul', 'rmdir "%YT2MD_GONE%\\raw" 2>nul', 'rmdir "%YT2MD_GONE%" 2>nul', 'del "%~f0"']
         script = Path(os.environ.get("TEMP", str(home.parent))) / f"yt2md-remove-{os.getpid()}.cmd"
-        script.write_text("\r\n".join(lines), encoding="mbcs")
+        script.write_text("\r\n".join(lines), encoding="ascii")
         subprocess.Popen(["cmd", "/c", str(script)], creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=os.environ.get("TEMP"))
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=os.environ.get("TEMP"),
+                         env={**os.environ, "YT2MD_GONE": str(home)})
         ui.say("yt2md is removed. Its last files go in a few seconds.")
     else:
         for folder in folders:
