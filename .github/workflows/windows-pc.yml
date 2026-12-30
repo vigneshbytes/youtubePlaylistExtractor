@@ -1,7 +1,7 @@
 name: Windows, as a person uses it
 on:
   push:
-    paths: ["cli/tests/windows/**", "install.ps1", ".github/workflows/windows-pc.yml"]
+    paths: ["cli/src/**", "cli/tests/windows/**", "cli/tests/terminal.py", "install.ps1", ".github/workflows/windows-pc.yml"]
   workflow_dispatch:
 permissions:
   contents: read
