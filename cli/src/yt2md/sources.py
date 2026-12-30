@@ -66,6 +66,8 @@ class SourceCommands:
         what, rest = (rest[0], rest[1:]) if rest else ("", [])
         if what and what not in SURFSENSE:
             raise Problem(2, f'"yt2md surfsense {what}" does not exist. There are: {", ".join(SURFSENSE)}.', "input", [("See the instructions", "yt2md guide")])
+        if self.args.to:
+            self.args.to = _there(self.args.to)
         return getattr(self, f"_ss_{what or 'status'}")(rest)
 
     # --- looking ---
@@ -327,7 +329,7 @@ class SourceCommands:
         if empty:
             steps.append((f"Nothing is left in {', '.join(empty[:10])}. yt2md deletes nothing in SurfSense: the person can delete empty folders there", None))
         steps.append(("Put files into it", f'yt2md surfsense add ITEM --to "{wishes.folders[-1]}"{self._at()}') if event == "mkdir" else ("See the result", "yt2md surfsense tree" + self._at()))
-        words = {"folders_made": "folders made", "folders_moved": "folders moved", "moved": "sources moved", "added": "files added", "already_there": "were there already",
+        words = {"folders_made": "folders made", "folders_moved": "folders moved or renamed", "moved": "sources moved", "added": "files added", "already_there": "were there already",
                  "elsewhere": "are in another folder", "stayed": "stayed, because the folder has the same file", "refused": "refused"}
         told = [f"{n} {words[k]}" for k, n in count.items() if n]
         self.ui.done(event, "\n" + (", ".join(told) or "Everything was like that already") + f'. Workspace {w.id}, "{w.name}".', **count,

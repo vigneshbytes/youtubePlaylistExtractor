@@ -20,9 +20,19 @@ def write_file(path: Path, content: str) -> None:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary, path)
+        replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def replace(old: Path, new: Path) -> None:
+    """Windows refuses for as long as another program reads the file, such as `yt2md status` in another window."""
+    for wait in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1):
+        try:
+            return os.replace(old, new)
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(old, new)
 
 
 def fingerprint(content: str) -> str:
@@ -159,7 +169,7 @@ class Store:
         run["updated"] = time.time()
         path = self._path(run["kind"], run["id"])
         if path.exists():
-            os.replace(path, path.with_name(path.name + ".bak"))
+            replace(path, path.with_name(path.name + ".bak"))
         write_file(path, json.dumps(run, ensure_ascii=False, indent=1))
 
     # --- what YouTube returned ---

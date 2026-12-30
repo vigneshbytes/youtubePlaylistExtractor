@@ -456,6 +456,31 @@ def test_hundreds_of_commands_do_not_touch_the_log_of_a_run(world, monkeypatch):
     assert kept[0] == "run-20200101-000000-1.log" and len(kept) in (cli.LOGS, cli.LOGS + 1) and first.is_file()
 
 
+def test_progress_is_saved_while_others_read_it(world):
+    """On Windows a file somebody reads cannot be replaced at that moment."""
+    import threading
+    files, stop, seen = store.Store(world.home), threading.Event(), []
+    run = files.new("playlist", PL, "Maths", world.out)
+    run["videos"] = {f"vid{n:08}": store.new_video(f"vid{n:08}", "x" * 200, n) for n in range(300)}
+    files.save(run)
+
+    def read():
+        while not stop.is_set():
+            seen.append(len(store.Store(world.home).all()))
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for reader in readers:
+        reader.start()
+    try:
+        for n in range(40):
+            run["title"] = f"Maths {n}"
+            files.save(run)
+    finally:
+        stop.set()
+        for reader in readers:
+            reader.join()
+    assert files.all()[0]["title"] == "Maths 39" and seen.count(1) > len(seen) * 0.9
+
+
 def test_other_commands_work_while_something_is_saved(world, tmp_path):
     other = store.Store(world.home)
     other.lock()

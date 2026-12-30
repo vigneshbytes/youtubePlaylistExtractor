@@ -280,7 +280,7 @@ def test_a_new_workspace(world, desk, notes):
 
 def test_moving_and_renaming_whole_folders(world, desk, notes):
     world.run("surfsense", "add", str(notes), "--to", "Maths")
-    done = world.run("surfsense", "move", "maths/week 1", "--to", "Archive/2025", "--json")
+    done = world.run("surfsense", "move", "surfsense:maths/week 1", "--to", "surfsense:Archive/2025", "--json")
     assert done.code == 0 and tree(world) == {"Archive": [], "Archive/2025": [], "Archive/2025/Week 1": ["गणित.md"], "Archive/2025/Week 1/Extra": ["Sets 'a' & b.md"], "Maths": ["What is AI？ ｜ 1.md"]}
     assert {f["path"]: (f["result"], f["was"]) for f in done.event("folder")} == {"Archive": ("made", None), "Archive/2025": ("made", None), "Archive/2025/Week 1": ("moved", "Maths/Week 1")}
     done = world.run("surfsense", "rename", "Archive/2025/Week 1", "Week 01: Sets", "--json")
