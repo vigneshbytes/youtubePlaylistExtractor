@@ -15,7 +15,7 @@ from pathlib import Path
 from yt2md import __version__, paths
 
 DEFAULT_SOURCE = "https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/refs/heads/main.zip#subdirectory=cli"
-PARTS = {"yt-dlp": "yt-dlp", "youtube-transcript-api": "youtube-transcript-api", "Rich": "rich", "Deno": "deno"}
+PARTS = {"yt-dlp": "yt-dlp", "youtube-transcript-api": "youtube-transcript-api", "Rich": "rich"}
 OWN_FOLDERS = ("bin", "uv", "tools", "python", "cache", "logs")  # what uninstall may delete
 
 
@@ -75,17 +75,6 @@ def versions() -> dict[str, str | None]:
         except metadata.PackageNotFoundError:
             found[name] = None
     return found
-
-
-def deno_works() -> bool:
-    from yt2md.youtube import _deno
-    runtime = _deno() or shutil.which("deno")
-    if not runtime:
-        return False
-    try:
-        return subprocess.run([runtime, "--version"], capture_output=True, timeout=60, **quiet()).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
 
 
 def quiet() -> dict:
@@ -287,7 +276,7 @@ def make_shortcuts(home: Path) -> bool:
 
 def doctor(ui, home: Path, *, setup: bool = False, as_json: bool = False) -> int:
     ours, fixed = managed(home), []
-    if ours and (None in versions().values() or not deno_works()):
+    if ours and None in versions().values():
         ui.say("Repairing...")
         try:
             install_parts(home, repair=True)
@@ -296,8 +285,6 @@ def doctor(ui, home: Path, *, setup: bool = False, as_json: bool = False) -> int
             ui.warn(str(error))
     system, parts, problems = specs(), versions(), []
     problems += [f"{name} is missing." for name, version in parts.items() if version is None]
-    if not problems and not deno_works():
-        problems.append("Deno does not start. Antivirus software may be blocking it.")
     path = shortcut = None
     if ours:
         path = add_to_path(home)
@@ -383,7 +370,7 @@ def uninstall(ui, home: Path, *, progress: bool) -> int:
             ui.warn(f"{paths.short(file)} is in use. Delete it yourself when it is not.")
     remove_from_path(home)
     folders = [home / name for name in OWN_FOLDERS + (("runs", "raw") if progress else ())]
-    files = [home / name for name in ("source", paths.MARKER, "settings.json", "lock")]
+    files = [home / name for name in ("source", paths.MARKER, "settings.json", "lock", "refused")]
     if os.name == "nt":
         # The files in use can only go once this program has ended.
         # The folder's name goes in a variable: cmd misreads names like Zoë or गणित inside a script.

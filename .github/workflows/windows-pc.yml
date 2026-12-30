@@ -34,5 +34,5 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: pipx install uv==0.14.0
-      # yt2md installs the Intel build of Python there, because Deno has no other
+      # yt2md installs the Intel build of Python there, as on every Windows
       - run: uv run --python cpython-3.13-windows-x86_64-none pytest -q

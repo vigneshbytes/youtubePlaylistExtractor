@@ -31,9 +31,16 @@ class FakeYouTube:
     blocks: int = 0      # how many requests are refused before YouTube relents
     offline: int = 0     # how many requests fail with no internet
     delay: float = 0.0
+    between: tuple = (0, 0)
 
-    def __init__(self, home, *, comments=100, lang=None):
-        self.comments, self.lang = comments, lang
+    def __init__(self, home, *, lang=None):
+        self.lang = lang
+
+    def pause(self):
+        return type(self).between
+
+    def renew(self):
+        type(self).calls.append(("renew", None))
 
     def _gate(self, what):
         type(self).calls.append(what)
@@ -55,7 +62,7 @@ class FakeYouTube:
             n = int(title.split()[-1])
             reason = "private" if "PRIVATE" in title else None
             videos.append({"id": video_id(n), "title": None if reason else title, "reason": reason})
-        return {"title": entry["title"], "channel": "Open College", "claimed": len(videos) + entry.get("hidden", 0), "videos": videos}
+        return {"title": entry["title"], "claimed": len(videos) + entry.get("hidden", 0), "videos": videos}
 
     def details(self, vid):
         self._gate(("details", vid))
@@ -70,12 +77,7 @@ class FakeYouTube:
         track = None if "SILENT" in title or "HIDDEN" in title else {"kind": "automatic" if "AUTO" in title else "person", "n": n, "language": "English"}
         return {"id": vid, "title": title, "channel": "Open College", "upload_date": "2024-05-01", "duration": 203,
                 "description": f"What lecture {n} is about.\n0:00 Start\n1:20 Second part\n\n{ADVERT}", "tags": ["maths"], "chapters": chapters,
-                "comments": [
-                    *({"id": f"c{i}", "parent": "root", "author": f"@viewer{i}", "owner": False,
-                       "text": f"The part about topic {i} at 1:0{i} finally made sense to me"} for i in range(min(5, self.comments))),
-                    {"id": "c0.a", "parent": "c0", "author": "@OpenCollege", "owner": True, "text": "Glad it helped you"},
-                    {"id": "c9", "parent": "root", "author": "@fast", "owner": False, "text": "first!"}],
-                "comments_asked": self.comments, "comments_failed": False, "track": track, "captions_hidden": "HIDDEN" in title}
+                "track": track, "captions_hidden": "HIDDEN" in title}
 
     def captions(self, track):
         self._gate(("captions", track["n"]))
@@ -84,7 +86,7 @@ class FakeYouTube:
             raise NetworkProblem("empty")
         return {"kind": track["kind"], "language": "English", "source": "yt-dlp", "cues": speech(track["n"])}
 
-    def backup(self, vid):
+    def backup(self, vid, title=None):
         self._gate(("backup", vid))
         n = int(vid[3:])
         title = next((t for p in self.plan.values() for t in p["videos"] if int(t.split()[-1]) == n), "")
@@ -97,7 +99,7 @@ class FakeYouTube:
 
 def fast(online: bool = True) -> None:
     """No real waiting."""
-    engine.BETWEEN_VIDEOS, engine.BEFORE_CAPTIONS, engine.BLOCK_WAIT = (0, 0), 0, 0.05
+    engine.REFUSED_WAITS, engine.REST = (0.05,) * 3, 0
     engine.OFFLINE_CHECK, engine.OFFLINE_LIMIT = 0.02, 0.2
     engine.online = lambda: online
 
@@ -113,5 +115,5 @@ if __name__ == "__main__":  # the real program with the stand-in, for tests that
         paths.downloads = lambda: Path(settings["downloads"])
     fast(settings.get("online", True))
     if "between" in settings:
-        engine.BETWEEN_VIDEOS = (settings["between"],) * 2
+        FakeYouTube.between = (settings["between"],) * 2
     raise SystemExit(run(make_youtube=FakeYouTube))

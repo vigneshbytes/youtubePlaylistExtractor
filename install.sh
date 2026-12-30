@@ -45,7 +45,7 @@ main() {
     rm -f "$script"
   fi
 
-  say "Installing Python, yt-dlp, youtube-transcript-api and Deno. This takes a minute or two"
+  say "Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two"
   UV_TOOL_DIR="$HOME_DIR/tools" UV_TOOL_BIN_DIR="$HOME_DIR/bin" UV_PYTHON_INSTALL_DIR="$HOME_DIR/python" \
     UV_CACHE_DIR="$HOME_DIR/cache/uv" UV_NO_CONFIG=1 UV_LINK_MODE=copy \
     "$HOME_DIR/uv/uv" tool install --managed-python --python 3.13 --force --reinstall --refresh "yt2md @ $SOURCE" \

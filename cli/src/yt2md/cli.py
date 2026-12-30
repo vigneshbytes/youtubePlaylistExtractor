@@ -11,7 +11,7 @@ import time
 import traceback
 from pathlib import Path
 
-from yt2md import __version__, engine, links, paths, render, store, system, text, ui
+from yt2md import __version__, engine, links, paths, store, system, text, ui
 from yt2md.youtube import Blocked, NetworkProblem, NoPlaylist, YouTube
 
 COMMANDS = ("resume", "status", "rebuild", "doctor", "update", "uninstall")
@@ -46,7 +46,6 @@ def parser() -> argparse.ArgumentParser:
                                 allow_abbrev=False)
     p.add_argument("what", nargs="*", help=argparse.SUPPRESS)
     p.add_argument("--out", metavar="FOLDER", help="where the playlist's folder is created (default: Downloads)")
-    p.add_argument("--comments", metavar="N", type=int, help=f"top comments per video with their replies, 0 to 100 (default: {render.COMMENTS})")
     p.add_argument("--lang", metavar="CODE", help="another caption language, such as hi, if the video has it")
     p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet")
     p.add_argument("--all", action="store_true", help=f"confirms a run of more than {MANY} videos")
@@ -81,8 +80,6 @@ class App:
     def main(self) -> int:
         a = self.args
         name, rest = (a.what[0], a.what[1:]) if a.what and a.what[0] in COMMANDS else ("", a.what)
-        if a.comments is not None and not 0 <= a.comments <= 100:
-            raise Problem(2, "--comments takes a number from 0 to 100.")
         if a.limit is not None and a.limit < 1:
             raise Problem(2, "--limit takes a number from 1.")
         if name in ("status", "doctor", "update", "uninstall") and rest:
@@ -151,6 +148,8 @@ class App:
             else:
                 state = "finished" if run["finished"] else f"{n['left']} left"
                 self.ui.say(f"{run['run']:<5}{n['saved']:>4} of {n['total']:<4} {state:<10} {text.one_line(run['title'])[:50]}   {paths.short(run['folder'])}")
+                for video in ui.unsaved(run):
+                    self.ui.say(f"          not saved: {ui.missing(video)}")
         if not runs and not self.args.json:
             self.ui.say("No runs yet.")
         return 0
@@ -186,8 +185,6 @@ class App:
         written = kept = lost = 0
         overwrite = None
         for run in runs:
-            if self.args.comments is not None:
-                run["comments"] = self.args.comments
             raws = {i: self.store.load_raw(i) for i, v in run["videos"].items() if v["status"] in (store.SAVED, store.FETCHED) and v.get("file")}
             shared = text.SharedLines()
             for raw in filter(None, raws.values()):
@@ -206,13 +203,11 @@ class App:
                     if not overwrite:
                         kept += 1
                         continue
-                amount = run.get("comments", render.COMMENTS)
                 try:
-                    engine.write_video(run, video, raw, keys, amount)
+                    engine.write_video(run, video, raw, keys)
                 except engine.StorageProblem as error:
                     raise Problem(5, str(error)) from error
                 written += 1
-            engine.Engine(self.store, None, self.ui, self.stop).write_overview(run)
             self.store.save(run)
         self.ui.say(f"Rebuilt {written} files." + (f" Kept {kept} that you edited." if kept else "")
                     + (f" {lost} could not be rebuilt: their saved data is gone." if lost else ""))
@@ -270,20 +265,18 @@ class App:
             raise Problem(2, "This playlist is empty.")
         run = self.store.find("playlist", playlist_id)
         if self.ui.interactive:
-            by = f" by {listing['channel']}" if listing["channel"] else ""
-            self.ui.say(f"  {text.one_line(listing['title'])}{text.one_line(by) and ' ' + text.one_line(by)}, {len(found)} videos")
+            self.ui.say(f"  {text.one_line(listing['title'])}, {len(found)} videos")
         if (listing["claimed"] or 0) > len(found):
             self.ui.say(f"  YouTube counts {listing['claimed']}, but lists {len(found)}. The others are usually private or deleted.")
         if run:
-            run["uploaded_before"] = run["finished"]
             before = set(run["videos"])
             merge(run, listing)
             if not self.args.out and not self.args.dry_run:
                 self.returning(run, len(set(run["videos"]) - before))
         else:
             self.refuse_many(sum(not v["reason"] for v in found))  # before a folder is made
-            folder = Path("") if self.args.dry_run else self.playlist_folder(listing["title"], playlist_id)
-            run = self.store.new("playlist", playlist_id, listing["title"], listing["channel"], folder)
+            folder = Path("") if self.args.dry_run else self.playlist_folder(listing["title"], {v["id"] for v in found})
+            run = self.store.new("playlist", playlist_id, listing["title"], folder)
             merge(run, listing)
             adopt(run, self.store)
         if self.args.out and not self.args.dry_run:
@@ -296,23 +289,27 @@ class App:
             self.relocate(run)
         if not run:
             folder = Path("") if self.args.dry_run else self.base_folder()
-            run = self.store.new("video", video_id, "One video", None, folder)
+            run = self.store.new("video", video_id, "One video", folder)
             run["videos"][video_id] = store.new_video(video_id, None, 1)
         self.folder_gone(run)
         return run
 
     def ask_youtube(self, work):
-        youtube = self.make_youtube(self.home, comments=0)
+        youtube = self.make_youtube(self.home)
         worker = engine.Engine(self.store, youtube, self.ui, self.stop)
         try:
+            worker.rest()
             return worker.patiently(work, youtube)
         except Blocked:
+            self.store.give_up()
             raise Problem(4, "YouTube is refusing requests from your connection right now. Try again in a few hours.") from None
         except NoPlaylist:
             raise Problem(2, "YouTube would not open this playlist. It may be private, deleted or mistyped.") from None
         except NetworkProblem as error:
             log.info("lookup: %s", error)
             raise Problem(5, "YouTube could not be reached. Check your internet connection, and turn off a VPN if you use one.") from None
+        finally:
+            youtube.renew()
 
     def returning(self, run: dict, new: int) -> None:
         failed = sum(v["status"] == store.FAILED for v in run["videos"].values())
@@ -357,12 +354,12 @@ class App:
             raise Problem(5, f"{problem} Choose another with --out.")
         return default
 
-    def playlist_folder(self, title: str, playlist_id: str) -> Path:
+    def playlist_folder(self, title: str, videos: set[str]) -> Path:
         base = self.base_folder()
         name, extra = paths.folder_name(title), 1
         while True:
             folder = base / (name if extra == 1 else f"{name} ({extra})")
-            if not folder.exists() or (folder.is_dir() and (not any(folder.iterdir()) or belongs(folder, playlist_id))):
+            if not folder.exists() or (folder.is_dir() and (not any(folder.iterdir()) or belongs(folder, videos))):
                 break
             extra += 1
         try:
@@ -399,13 +396,12 @@ class App:
         if a.dry_run:
             return self.dry_run(run, queue)
 
-        comments = a.comments if a.comments is not None else run.get("comments", render.COMMENTS)
-        lang = a.lang or run.get("lang")
-        run.update(comments=comments, lang=lang)
-        youtube = self.make_youtube(self.home, comments=comments, lang=lang)
-        worker = engine.Engine(self.store, youtube, self.ui, self.stop, comments=comments, lang=lang)
+        lang = run["lang"] = a.lang or run.get("lang")
+        youtube = self.make_youtube(self.home, lang=lang)
+        worker = engine.Engine(self.store, youtube, self.ui, self.stop, lang=lang)
         with system.awake():
             code = worker.work(run, queue)
+        youtube.renew()
         if run["kind"] == "video" and (title := next(iter(run["videos"].values())).get("title")):
             run["title"] = title
             self.store.save(run)
@@ -564,16 +560,22 @@ def folder_problem(folder: Path, *, create: bool) -> str | None:
     return None
 
 
-def belongs(folder: Path, playlist_id: str) -> bool:
+def source_of(file: Path) -> str | None:
+    """The video a file was made from, when yt2md made it."""
     try:
-        return f"list={playlist_id}" in (folder / render.OVERVIEW).read_text(encoding="utf-8")
+        found = re.search(r"^Source: \S+[?&]v=([\w-]{11})$", file.read_text(encoding="utf-8"), re.M)
     except (OSError, UnicodeDecodeError):
-        return False
+        return None
+    return found[1] if found else None
+
+
+def belongs(folder: Path, videos: set[str]) -> bool:
+    return any(source_of(file) in videos for file in folder.glob("*.md"))
 
 
 def merge(run: dict, listing: dict) -> None:
     """Today's playlist into what is known. Saved files keep their names."""
-    run["title"], run["channel"] = listing["title"], listing["channel"]
+    run["title"] = listing["title"]
     known, seen = run["videos"], set()
     for position, found in enumerate(listing["videos"], 1):
         if found["id"] in seen:
@@ -603,12 +605,8 @@ def adopt(run: dict, files: store.Store) -> None:
     if run["folder"] == "." or not folder.is_dir():
         return
     for path in sorted(folder.glob("*.md")):
-        try:
+        if video := run["videos"].get(source_of(path)):
             content = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        found = re.search(r"^Source: \S+[?&]v=([\w-]{11})$", content, re.M)
-        if path.name != render.OVERVIEW and found and (video := run["videos"].get(found[1])):
             video.update(status=store.SAVED, reason=None, file=path.name, hash=store.fingerprint(content))
             if heading := re.match(r"# (.+)", content):
                 video["title"] = heading[1]

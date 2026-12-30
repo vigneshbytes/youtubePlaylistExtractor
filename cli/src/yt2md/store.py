@@ -68,6 +68,18 @@ class Store:
             self._lock.close()
             self._lock = None
 
+    # --- when YouTube refused for good ---
+
+    def give_up(self) -> None:
+        self.prepare()
+        write_file(self.home / "refused", str(int(time.time())))
+
+    def gave_up(self) -> float:
+        try:
+            return float((self.home / "refused").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 0.0
+
     # --- runs ---
 
     def _path(self, kind: str, key: str) -> Path:
@@ -95,10 +107,10 @@ class Store:
                 continue
         return None
 
-    def new(self, kind: str, key: str, title: str, channel: str | None, folder: Path) -> dict:
+    def new(self, kind: str, key: str, title: str, folder: Path) -> dict:
         numbers = [int(r["run"][1:]) for r in self.all() if re.fullmatch(r"r\d+", r["run"])]
         return {"version": 1, "run": f"r{max(numbers, default=0) + 1}", "kind": kind, "id": key,
-                "title": title, "channel": channel, "folder": str(folder), "finished": False,
+                "title": title, "folder": str(folder), "finished": False,
                 "shared": [], "videos": {}, "updated": time.time()}
 
     def save(self, run: dict) -> None:

@@ -18,10 +18,12 @@ log = logging.getLogger("yt2md")
 # Exit codes, as the README lists them.
 OK, BROKEN, BAD_INPUT, INCOMPLETE, BLOCKED, COMPUTER, STOPPED = 0, 1, 2, 3, 4, 5, 130
 
-SECONDS_PER_VIDEO = 40  # until there are real ones to go by
-BETWEEN_VIDEOS = (10, 20)  # as yt-dlp's `-t sleep` preset
-BEFORE_CAPTIONS = 5
-BLOCK_WAIT = 600
+SECONDS_PER_VIDEO = 25  # until there are real ones to go by
+# yt-dlp repeats failed requests itself, but gives up at once when YouTube asks for proof of not being
+# a robot. So this part is ours: wait longer each time, and go on slower for the rest of the run.
+REFUSED_WAITS = (600, 1800, 3600)  # each time YouTube refuses again before one more video was saved
+REST = 3600  # after giving up, no request for this long, also when yt2md is started again
+SLOWER, SLOWEST = 2, 8  # the pause between videos, times this after every refusal, up to that
 OFFLINE_CHECK, OFFLINE_LIMIT = 15, 1800
 SAME_FAILURES = 5
 HOLD = 5  # files wait for this many videos, so repeated description text is recognised
@@ -56,14 +58,21 @@ def online() -> bool:
 
 
 class Engine:
-    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, comments: int = render.COMMENTS, lang: str | None = None) -> None:
+    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, lang: str | None = None) -> None:
         self.store, self.youtube, self.ui, self.stop = files, youtube, ui, stop
-        self.comments, self.lang = comments, lang
-        self.block_waited = False
+        self.lang = lang
+        self.slower = 1
         self.told = False
         self.last_problem = ""
 
     # --- waiting, with the screen alive and Ctrl+C heard ---
+
+    def rest(self) -> None:
+        """Knocking again and again is what would make YouTube refuse for longer."""
+        left = self.store.gave_up() + REST - time.time()
+        if 0 < left <= REST:
+            self.ui.say(f"YouTube refused again and again a short while ago. Resting {max(1, round(left / 60))} min before asking anything. Ctrl+C stops.")
+            self.pause(left, "youtube_refusing")
 
     def call(self, work, *args):
         """Runs `work` beside the screen, so the clock moves and Ctrl+C is heard."""
@@ -129,41 +138,33 @@ class Engine:
 
     def fetch(self, video: dict) -> dict:
         saved = self.store.load_raw(video["id"])
-        if saved and saved.get("comments_asked", 0) >= self.comments and saved.get("lang") == self.lang:
+        if saved and saved.get("lang") == self.lang:
             return saved
-        self.ui.now(video, "reading details" + (" and comments" if self.comments else ""))
+        self.ui.now(video, "reading details")
         raw = self.call(self.youtube.details, video["id"])
         video["title"] = raw["title"] or video.get("title")
         track, hidden = raw.pop("track"), raw.pop("captions_hidden", False)
         self.ui.now(video, "reading captions")
         captions = None
         if track:
-            self.pause_softly(BEFORE_CAPTIONS)
             try:
                 captions = self.call(self.youtube.captions, track)
             except (NetworkProblem, Unavailable) as error:
                 log.info("captions of %s: %s", video["id"], error)
         if not captions:
+            if not track and not hidden:
+                raise Unavailable("no_captions")  # there are none, so nobody else is asked for them
             self.ui.now(video, "trying the backup tool")
             try:
-                captions = self.call(self.youtube.backup, video["id"])
+                captions = self.call(self.youtube.backup, video["id"], raw["title"])
             except Unavailable:
                 raise
             except Exception as error:
                 log.info("backup for %s: %s", video["id"], error)
-                if track or hidden:
-                    raise NetworkProblem("captions could not be read") from error
-                raise Unavailable("no_captions") from error
+                raise NetworkProblem("captions could not be read") from error
         raw.update(captions=captions, lang=self.lang, fetched=time.strftime("%Y-%m-%d"))
         self.store.save_raw(raw)
         return raw
-
-    def pause_softly(self, seconds: float) -> None:
-        """A pause in the middle of a video: only a second Ctrl+C ends it."""
-        end = time.monotonic() + seconds
-        while (left := end - time.monotonic()) > 0:
-            self.heard()
-            time.sleep(min(0.1, left))
 
     # --- the files ---
 
@@ -181,31 +182,16 @@ class Engine:
         for video in sorted(ready, key=lambda v: v["position"]):
             raw = self.store.load_raw(video["id"])
             if raw:
-                write_video(run, video, raw, keys, self.comments)
+                write_video(run, video, raw, keys)
             else:
                 video["status"] = store.WAITING
             self.store.save(run)
-
-    def write_overview(self, run: dict) -> None:
-        if run["kind"] != "playlist" or not any(v["status"] == store.SAVED for v in run["videos"].values()):
-            return
-        path = Path(run["folder"]) / render.OVERVIEW
-        for attempt in range(3):
-            try:
-                store.write_file(path, render.overview_file(run))
-                return
-            except OSError as error:
-                log.info("overview: %s", error)
-                time.sleep(0.5 * attempt)
-        self.ui.warn(f"The overview could not be updated. Close {render.OVERVIEW} if it is open, then run yt2md again.")
 
     def settle(self, run: dict, shared: text.SharedLines, *, everything: bool) -> bool:
         """Writes what is waiting. When the folder is the problem, asks what to do."""
         while True:
             try:
                 self.write_ready(run, shared, everything=everything)
-                if everything:
-                    self.write_overview(run)
                 return True
             except StorageProblem as error:
                 self.last_problem = str(error)
@@ -230,9 +216,10 @@ class Engine:
         self.store.save(run)
 
         pace = Pace(len(queue))
-        code, missing, stuck, failures = OK, 0, False, deque(maxlen=SAME_FAILURES)
+        code, missing, stuck, failures, refused = OK, 0, False, deque(maxlen=SAME_FAILURES), 0
         self.ui.begin(run, len(queue), pace)
         try:
+            self.rest()
             i = 0
             while i < len(queue):
                 if self.stop.pressed:
@@ -244,12 +231,24 @@ class Engine:
                 try:
                     raw = self.fetch(video)
                     result = store.FETCHED
-                except Blocked:
-                    if self.block_waited:
+                    refused = 0
+                except Blocked as error:
+                    log.info("refused at %s: %s", video["id"], error)
+                    if refused == len(REFUSED_WAITS):
+                        self.store.give_up()
                         code = BLOCKED
                         break
-                    self.block_waited = True
-                    self.pause(BLOCK_WAIT, "youtube_refusing")
+                    if not self.settle(run, shared, everything=True):  # what is done is safe before a long wait
+                        code, stuck = COMPUTER, True
+                        break
+                    # YouTube itself speaks of an hour when there were too many requests.
+                    refused = len(REFUSED_WAITS) if "up to an hour" in str(error) else refused + 1
+                    self.slower = min(self.slower * SLOWER, SLOWEST)
+                    self.youtube.renew()
+                    self.pause(REFUSED_WAITS[refused - 1], "youtube_refusing")
+                    self.ui.say("Going on, more slowly from now on.")
+                    if refused > 1:
+                        queue.append(queue.pop(i))  # perhaps it is only this video
                     continue
                 except Unavailable as error:
                     reason = error.reason
@@ -266,9 +265,8 @@ class Engine:
 
                 video.update(status=result, reason=reason, tried=time.time())
                 if result == store.FETCHED:
-                    said = text.comments(raw["comments"], self.comments)
                     video.update(title=raw["title"] or video.get("title"), reason=None, captions=raw["captions"]["kind"],
-                                 source=raw["captions"]["source"], comments=len(said), replies=text.replies(said))
+                                 source=raw["captions"]["source"])
                     shared.add(describe(raw))
                 else:
                     missing += 1
@@ -286,7 +284,7 @@ class Engine:
                     break
                 if i < len(queue) and not fetched_before:
                     self.ui.now(queue[i], "short pause, so YouTube stays friendly")
-                    self.pause(random.uniform(*BETWEEN_VIDEOS))
+                    self.pause(random.uniform(*self.youtube.pause()) * self.slower)
                     pace.paused()
         except Interrupted:
             code = STOPPED
@@ -356,7 +354,7 @@ def describe(raw: dict) -> list[str]:
 def file_name(run: dict, video: dict) -> str:
     """The video's title. Decided once: a file keeps its first name."""
     folder = Path(run["folder"])
-    taken = {render.OVERVIEW.lower(), *((v.get("file") or "").lower() for v in run["videos"].values())}
+    taken = {(v.get("file") or "").lower() for v in run["videos"].values()}
     try:
         name = paths.video_name(video.get("title") or video["id"], folder)
         stem, extra = name.removesuffix(".md"), 2
@@ -375,9 +373,10 @@ def unwritable(folder: Path, error: OSError) -> StorageProblem:
                           f"Cannot write to {paths.short(folder)}: {error.strerror or error}.")
 
 
-def write_video(run: dict, video: dict, raw: dict, shared: set[str], comments: int) -> None:
-    content = render.video_file(raw, number=video["position"], playlist=run["title"] if run["kind"] == "playlist" else None,
-                                shared=shared, comments=comments)
+def write_video(run: dict, video: dict, raw: dict, shared: set[str]) -> None:
+    # Text that most descriptions repeat is kept once, in the first file.
+    first = run.setdefault("shared_in", video["id"]) == video["id"]
+    content = render.video_file(raw, shared=frozenset() if first else shared)
     folder = Path(run["folder"])
     try:
         folder.mkdir(parents=True, exist_ok=True)

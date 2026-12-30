@@ -2,6 +2,7 @@
 
 import io
 import json
+from pathlib import Path
 
 import pytest
 import yt_dlp
@@ -53,6 +54,9 @@ def test_track_choice():
         {"url": named[1]["url"], "kind": "person", "code": "en-eEY6OEpapPo", "language": "English"}
     assert choose_track({"subtitles": {"de": other}, "automatic_captions": automatic})["code"] == "en-orig"
     assert choose_track({"subtitles": {"de": other}})["language"] == "German"
+    several = {"ar": other, "de": other, "en": person, "hi": other}  # no automatic ones, so the spoken language is not known
+    assert choose_track({"subtitles": several, "title": "But how do AI images work? | Guest video"})["code"] == "en"
+    assert choose_track({"subtitles": {"en": person, "hi": other}, "title": "न्यूरल नेटवर्क क्या है? Part 1"})["code"] == "hi"
     assert choose_track({"subtitles": {"de": other, "en": person}, "language": "en-US"})["code"] == "en"
     assert choose_track({"subtitles": {"de": other}, "automatic_captions": automatic}, "de")["code"] == "de"
     assert choose_track({"automatic_captions": {"hi": formats("Hindi", translated=True), **automatic}}, "hi")["code"] == "en-orig"  # never a translation
@@ -62,17 +66,14 @@ def test_track_choice():
 @pytest.fixture
 def ytdlp(monkeypatch, tmp_path):
     """yt-dlp that returns `state["info"]`, warns and raises as told."""
-    state = {"info": {}, "warnings": [], "error": None, "comments": lambda: {"comments": []}, "options": None, "body": b""}
+    state = {"info": {}, "warnings": [], "error": None, "options": None, "body": b"", "sessions": 0}
 
     class Fake:
         def __init__(self, options):
             state["options"] = self.options = options
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            pass
+        def close(self):
+            state["sessions"] += 1
 
         def extract_info(self, url, **_):
             for w in state["warnings"]:
@@ -81,13 +82,13 @@ def ytdlp(monkeypatch, tmp_path):
                 raise yt_dlp.utils.DownloadError(state["error"])
             return state["info"]
 
-        def post_extract(self, info):
-            info.update(state["comments"]())
-
-        def urlopen(self, url):
-            return io.BytesIO(state["body"])
+        def dl(self, name, info, subtitle=False):
+            assert subtitle and info["url"].startswith("https://")
+            Path(name).write_bytes(state["body"])
+            return True, True
+    youtube._preset()  # needs the real one, once
     monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
-    state["youtube"] = YouTube(tmp_path, comments=20)
+    state["youtube"] = YouTube(tmp_path)
     return state
 
 
@@ -97,29 +98,32 @@ INFO = {"title": "W1_L0", "channel": "IIT Madras", "timestamp": 1594080000, "dur
 
 def test_details(ytdlp):
     ytdlp["info"] = dict(INFO)
-    ytdlp["comments"] = lambda: {"comments": [
-        {"id": "a", "text": "good", "author": "@somebody", "parent": "root", "like_count": 5, "author_id": "UC123", "author_url": "https://x"},
-        {"id": "a.b", "text": "reply", "author": "@iit", "author_is_uploader": True, "parent": "a"}]}
     got = ytdlp["youtube"].details(VIDEO)
     assert got["upload_date"] == "2020-07-07" and got["chapters"] == [{"start": 0.0, "title": "Intro"}] and got["track"]["code"] == "en"
-    assert got["comments"] == [{"id": "a", "parent": "root", "author": "@somebody", "owner": False, "text": "good"},
-                               {"id": "a.b", "parent": "a", "author": "@iit", "owner": True, "text": "reply"}]  # and nothing else about people
-    options = ytdlp["options"]
-    assert options["skip_download"] and options["sleep_interval_requests"] == 0.75 and options["getcomments"]
-    assert options["extractor_args"]["youtube"]["max_comments"] == ["all", "20", "all", "10"]
+    assert set(got) == {"id", "title", "channel", "upload_date", "duration", "description", "tags", "chapters", "track", "captions_hidden"}
 
 
-def test_refused_means_no_further_questions(ytdlp):
-    ytdlp.update(info={"title": "W1_L0"}, warnings=["Sign in to confirm you’re not a bot."], comments=lambda: pytest.fail("asked for comments"))
+def test_refused(ytdlp):
+    ytdlp.update(info={"title": "W1_L0"}, warnings=["Sign in to confirm you’re not a bot."])
     with pytest.raises(Blocked):
         ytdlp["youtube"].details(VIDEO)
+    ytdlp.update(warnings=["Unable to download API page: HTTP Error 403: Forbidden"])
+    with pytest.raises(Blocked):
+        ytdlp["youtube"].details(VIDEO)
+    ytdlp.update(info=dict(INFO))  # one of several requests: the captions are there all the same
+    assert ytdlp["youtube"].details(VIDEO)["track"]
 
 
-def test_comments_that_fail_do_not_matter(ytdlp):
-    def broken():
-        raise yt_dlp.utils.ExtractorError("comments are odd")
-    ytdlp.update(info=dict(INFO), comments=broken)
-    assert ytdlp["youtube"].details(VIDEO)["comments_failed"]
+def test_one_session_until_it_is_renewed(ytdlp):
+    ytdlp["info"] = dict(INFO)
+    y = ytdlp["youtube"]
+    y.details(VIDEO)
+    first = y._session
+    y.details(VIDEO)
+    assert y._session is first and ytdlp["sessions"] == 0
+    y.renew()
+    y.details(VIDEO)
+    assert y._session is not first and ytdlp["sessions"] == 1
 
 
 @pytest.mark.parametrize("change, warnings, error, reason", [
@@ -164,7 +168,7 @@ def test_playlist(ytdlp):
     ytdlp["info"] = {"_type": "playlist", "title": "Maths", "uploader": "IIT", "playlist_count": 4, "entries": [
         {"id": VIDEO, "title": "One"}, {"id": "aaaaaaaaaaa", "title": "[Private video]"}, {"id": "bbbbbbbbbbb", "title": "[Deleted video]"}, None]}
     got = ytdlp["youtube"].playlist("PLx")
-    assert (got["title"], got["channel"], got["claimed"]) == ("Maths", "IIT", 4)
+    assert (got["title"], got["claimed"]) == ("Maths", 4)
     assert [(v["title"], v["reason"]) for v in got["videos"]] == [("One", None), (None, "private"), (None, "deleted")]
     for error in ("ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist.", "This playlist is private"):
         ytdlp["error"] = error
@@ -209,8 +213,45 @@ def test_backup_tool(monkeypatch, tmp_path):
         y.backup(VIDEO)
 
 
-def test_the_real_ytdlp_accepts_our_options(tmp_path):
+def test_only_three_requests_for_a_video_and_none_for_its_files(tmp_path, monkeypatch):
+    """The real yt-dlp, with YouTube's answers in the form it expects."""
+    from yt_dlp.networking.common import Response
+    asked, slept = [], []
+    details = {"videoId": VIDEO, "title": "Lecture 1", "lengthSeconds": "203", "author": "IIT", "channelId": "UCaaaaaaaaaaaaaaaaaaaaaa", "shortDescription": "About it",
+               "keywords": ["maths"], "isLiveContent": False}
+    track = {"baseUrl": "https://www.youtube.com/api/timedtext?v=x", "languageCode": "en", "vssId": ".en", "name": {"simpleText": "English"}, "isTranslatable": True}
+    player = {"videoDetails": details, "playabilityStatus": {"status": "OK"},
+              "microformat": {"playerMicroformatRenderer": {"uploadDate": "2020-07-07", "lengthSeconds": "203"}},
+              "captions": {"playerCaptionsTracklistRenderer": {"captionTracks": [track], "translationLanguages": [{"languageCode": "de", "languageName": {"simpleText": "German"}}]}},
+              "streamingData": {"hlsManifestUrl": "https://manifest.googlevideo.com/x.m3u8", "dashManifestUrl": "https://manifest.googlevideo.com/x.mpd",
+                                "adaptiveFormats": [{"itag": 140, "url": "https://r1.googlevideo.com/videoplayback?n=abc", "mimeType": 'audio/mp4; codecs="mp4a.40.2"', "bitrate": 1}]}}
+    owner = {"videoSecondaryInfoRenderer": {"owner": {"videoOwnerRenderer": {"title": {"runs": [{"text": "IIT"}]}}}}}
+    more = {"contents": {"twoColumnWatchNextResults": {"results": {"results": {"contents": [{"videoPrimaryInfoRenderer": {}}, owner]}}}}}
+    page = f"<html><script>var ytInitialPlayerResponse = {json.dumps(player)};</script><script>var ytInitialData = {json.dumps(more)};</script></html>"
+
+    def urlopen(self, request):
+        url = request if isinstance(request, str) else request.url
+        asked.append(url.split("?")[0].replace("https://www.youtube.com", ""))
+        body = {"/watch": page, "/youtubei/v1/player": json.dumps(player),
+                "/api/timedtext": json.dumps({"events": [{"tStartMs": 0, "dDurationMs": 900, "segs": [{"utf8": "Hello there"}]}]})}[asked[-1]].encode()
+        return Response(io.BytesIO(body), url, {"Content-Type": "text/html" if asked[-1] == "/watch" else "application/json", "Content-length": str(len(body))})
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", slept.append)
     y = YouTube(tmp_path)
-    options = y._options(youtube._Listener(), ignore_no_formats_error=True, getcomments=True, writesubtitles=True, writeautomaticsub=True)
-    with yt_dlp.YoutubeDL(options) as ydl:
-        assert ydl._js_runtimes["deno"].info.supported  # the Deno installed with yt2md is found and new enough
+    for _ in range(2):
+        got = y.details(VIDEO)
+        assert (got["title"], got["channel"], got["upload_date"], got["duration"], got["tags"], got["description"]) == \
+            ("Lecture 1", "IIT", "2020-07-07", 203, ["maths"], "About it")
+        assert y.captions(got["track"]) == {"kind": "person", "language": "English", "source": "yt-dlp", "cues": [[0, 900, "Hello there"]]}
+    assert asked == ["/watch", "/youtubei/v1/player", "/api/timedtext"] * 2
+    assert slept.count(5.0) == 2 and 0.75 in slept  # yt-dlp's own pauses
+    assert not list(tmp_path.rglob("captions*"))
+
+
+def test_the_settings_are_ytdlps_own():
+    """Its defaults, and the preset its authors made for many videos. An update that changes them changes ours."""
+    own = yt_dlp.parse_options(["--ignore-config"]).ydl_opts
+    ours = youtube._preset()
+    assert {k for k in ours if ours[k] != own.get(k) and k != "outtmpl"} == {"sleep_interval", "max_sleep_interval", "sleep_interval_requests", "sleep_interval_subtitles"}
+    assert YouTube(Path("x")).pause() == (10, 20)
+    assert youtube._clients() and all(c in yt_dlp.extractor.youtube._base.INNERTUBE_CLIENTS for c in youtube._clients())

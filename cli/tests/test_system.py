@@ -68,7 +68,7 @@ def test_downloads_follows_the_system(tmp_path, monkeypatch):
 def test_specs_have_real_values():
     specs = system.specs()
     assert specs["cores"] >= 1 and specs["memory_gb"] >= 1 and specs["free_disk_gb"] > 0 and specs["system"] in ("Linux", "Windows", "macOS")
-    assert system.deno_works() and None not in system.versions().values() and system.ytdlp_age() is not None
+    assert None not in system.versions().values() and system.ytdlp_age() is not None
 
 
 def test_staying_awake_ends_with_the_run():

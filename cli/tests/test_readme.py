@@ -64,12 +64,15 @@ def test_the_json_examples_have_the_real_fields(world):
 
 
 def test_numbers_in_the_text_are_the_real_ones():
-    from yt2md import engine, store, text
-    assert f"{engine.BETWEEN_VIDEOS[0]} to {engine.BETWEEN_VIDEOS[1]} s" in REFERENCE
-    assert f"Waits {engine.BLOCK_WAIT // 60} minutes once per run" in REFERENCE and f"up to {engine.OFFLINE_LIMIT // 60} minutes" in REFERENCE
+    from yt2md import engine, store, text, youtube
+    own = youtube._preset()
+    assert f"{own['sleep_interval_requests']} s between requests, {own['sleep_interval_subtitles']:.0f} s before captions, and {own['sleep_interval']:.0f} to {own['max_sleep_interval']:.0f} s" in REFERENCE
+    assert [w // 60 for w in engine.REFUSED_WAITS] == [10, 30, 60] and "waits 10 minutes and goes on" in REFERENCE and "waits 30 minutes, then an hour" in REFERENCE
+    assert f"up to {own['sleep_interval'] * engine.SLOWEST:.0f} to {own['max_sleep_interval'] * engine.SLOWEST:.0f} s" in REFERENCE and engine.REST == 3600
+    assert f"up to {engine.OFFLINE_LIMIT // 60} minutes" in REFERENCE
     assert f"{engine.SAME_FAILURES} videos in a row" in REFERENCE and f"about {engine.SECONDS_PER_VIDEO} seconds per video" in REFERENCE
     assert f"more than {cli.MANY} videos" in REFERENCE and f"after {store.LISTED_AGAIN_AFTER // 86400} days" in REFERENCE
-    assert f"{text.MIN_WORDS} to {text.MAX_WORDS} words" in REFERENCE and render.OVERVIEW in REFERENCE and render.COMMENTS_HEADING in REFERENCE
+    assert f"{text.MIN_WORDS} to {text.MAX_WORDS} words" in REFERENCE
 
 
 def test_install_lines_match_the_installers():
@@ -88,11 +91,6 @@ EXAMPLE = {
     "upload_date": "2026-05-01", "duration": 372, "tags": ["biology", "photosynthesis"],
     "description": "The first lecture on plants.\n0:00 What a plant needs\n2:10 Inside the leaf\n\nNotes: https://example.org/plants\n#Biology",
     "chapters": [{"start": 0, "title": "What a plant needs"}, {"start": 130, "title": "Inside the leaf"}],
-    "comments": [{"id": "1", "parent": "root", "author": "@maria-k", "owner": False, "text": "Why are leaves green at 2:45 and not black?"},
-                 {"id": "2", "parent": "1", "author": "@OpenCollege", "owner": True, "text": "Chlorophyll reflects green light and absorbs the rest."},
-                 {"id": "3", "parent": "1", "author": "@tom_l", "owner": False, "text": "That finally made sense to me"},
-                 {"id": "4", "parent": "root", "author": "@fast", "owner": False, "text": "first!"},
-                 {"id": "5", "parent": "root", "author": "@lena", "owner": False, "text": "Small correction: some plants open their pores only at night"}],
     "captions": {"kind": "person", "language": "English", "source": "yt-dlp", "cues": [
         [0, 1500, "[Music]"], [2000, 6000, "A plant makes its own food."], [6100, 11000, "It needs only three things:\nlight, water and air."],
         [131000, 136000, "The work happens in the leaf,"], [136100, 142000, "in tiny green parts called chloroplasts."]]},
@@ -101,7 +99,7 @@ EXAMPLE = {
 
 def test_the_example_file_is_what_yt2md_writes():
     shown = re.search(r"```markdown\n(.*?)```", MANUAL, re.S)[1]
-    assert shown == render.video_file(EXAMPLE, number=1, playlist="Biology for beginners")
+    assert shown == render.video_file(EXAMPLE)
 
 
 def test_everything_collected_is_listed(world):
@@ -113,8 +111,8 @@ def test_everything_collected_is_listed(world):
     world.run(LINK, "--yes")
     raw = json.loads(next(world.home.glob("raw/*.json")).read_text(encoding="utf-8"))
     names = {"id": "link", "title": "title", "channel": "channel", "upload_date": "upload date", "duration": "length",
-             "description": "description", "tags": "tags", "chapters": "chapters", "comments": "comments", "captions": "transcript"}
-    own = {"comments_asked", "comments_failed", "lang", "fetched"}  # the tool's notes for itself
+             "description": "description", "tags": "tags", "chapters": "chapters", "captions": "transcript"}
+    own = {"lang", "fetched"}  # the tool's notes for itself
     assert set(raw) == set(names) | own and set(EXAMPLE) == set(names)
     listed = MANUAL[MANUAL.index("## What it saves"):MANUAL.index("## 1.")].lower()
     assert [w for w in names.values() if w not in listed] == []

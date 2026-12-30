@@ -4,11 +4,6 @@ import re
 
 from yt2md import text
 
-COMMENTS = 100  # the most YouTube comments a file holds, replies not counted
-REPLIES = 10  # for each comment: as many as YouTube sends at once
-
-COMMENTS_HEADING = "Viewer comments (opinions, not checked)"
-OVERVIEW = "Playlist overview.md"
 REASONS = {
     "private": "private",
     "deleted": "deleted or unavailable",
@@ -28,15 +23,10 @@ def video_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
-def video_file(raw: dict, *, number: int | None = None, playlist: str | None = None,
-               shared: set[str] = frozenset(), comments: int = COMMENTS) -> str:
+def video_file(raw: dict, *, shared: set[str] = frozenset()) -> str:
     title = text.heading(raw.get("title")) or raw["id"]
     channel = text.one_line(raw.get("channel"))
-    by = f" by {channel}" if channel else ""
-    if playlist:
-        context = f'Video {number} in the playlist "{text.one_line(playlist)}"{by}.'
-    else:
-        context = f"A YouTube video{by}."
+    context = f"A YouTube video{f' by {channel}' if channel else ''}."
     chapters = usable_chapters(raw.get("chapters"))
     blocks = [f"# {title}", context, f"Source: {video_url(raw['id'])}", *transcript(raw["captions"]["cues"], chapters)]
 
@@ -44,10 +34,6 @@ def video_file(raw: dict, *, number: int | None = None, playlist: str | None = N
     lines = text.without_shared(lines, shared)
     if lines:
         blocks += ["## Description", "\n".join(lines)]
-
-    said = text.comments(raw.get("comments") or [], comments)
-    if said:
-        blocks += [f"## {COMMENTS_HEADING}", *("\n".join(comment_lines(c)) for c in said)]
 
     blocks += ["## Video details", "\n".join(details(raw))]
     return "\n\n".join(blocks) + "\n"
@@ -79,15 +65,6 @@ def transcript(cues: list, chapters: list[dict]) -> list[str]:
     return blocks
 
 
-def comment_lines(comment: dict, depth: int = 0, above: str | None = None) -> list[str]:
-    """A reply is indented and names whom it answers, so it is clear even when an app cuts between them."""
-    who = comment["who"] + (" (channel owner)" if comment["owner"] else "") + (f", replying to {above}" if above else "")
-    lines = [f"{'  ' * depth}- {who}: {comment['text']}"]
-    for reply in comment["replies"]:
-        lines += comment_lines(reply, depth + 1, comment["who"])
-    return lines
-
-
 def details(raw: dict) -> list[str]:
     captions = raw["captions"]
     kind = "written by a person" if captions["kind"] == "person" else "automatic"
@@ -112,30 +89,3 @@ def length(seconds: float) -> str:
     if hours:
         return f"{hours} h {minutes} min"
     return f"{minutes} min {rest} s" if minutes else f"{rest} s"
-
-
-def overview_file(run: dict) -> str:
-    videos = sorted(run["videos"].values(), key=lambda v: v["position"])
-    present = [v for v in videos if not v.get("removed")]
-    title = text.heading(run["title"])
-    by = f" by {text.one_line(run['channel'])}" if run.get("channel") else ""
-    blocks = [f"# {title}: playlist overview",
-              f"A YouTube playlist{by} with {len(present)} videos.\n"
-              f"Link: https://www.youtube.com/playlist?list={run['id']}",
-              "## Videos in order",
-              "\n".join(f"{v['position']}. {_name(v)}: {video_url(v['id'])}" for v in present)]
-    missing = [v for v in present if v["status"] in ("skipped", "listed", "later", "failed")]
-    if missing:
-        blocks += ["## Not saved", "\n".join(
-            f"- {_name(v)} (video {v['position']}): {REASONS.get(v.get('reason'), v.get('reason'))}" for v in missing)]
-    gone = [v for v in videos if v.get("removed") and v["status"] == "saved"]
-    if gone:
-        blocks += ["## Saved earlier, no longer in the playlist",
-                   "\n".join(f"- {_name(v)}: {video_url(v['id'])}" for v in gone)]
-    if run.get("shared"):
-        blocks += ["## Text repeated in the video descriptions", "\n".join(run["shared"])]
-    return "\n\n".join(blocks) + "\n"
-
-
-def _name(video: dict) -> str:
-    return text.heading(video.get("title")) or "Untitled video"

@@ -8,7 +8,7 @@ from yt2md import engine, store, ui
 
 
 def videos():
-    return [{"id": "a" * 11, "position": 1, "title": "गणित का परिचय " * 12, "status": store.SAVED, "captions": "person", "source": "yt-dlp", "comments": 3},
+    return [{"id": "a" * 11, "position": 1, "title": "गणित का परिचय " * 12, "status": store.SAVED, "captions": "person", "source": "yt-dlp"},
             {"id": "b" * 11, "position": 2, "title": "[bold]Not markup[/bold]", "status": store.SAVED, "captions": "person", "source": "youtube-transcript-api"},
             {"id": "c" * 11, "position": 3, "title": None, "status": store.SKIPPED, "reason": "private"},
             {"id": "d" * 11, "position": 4, "title": "Odd", "status": store.FAILED, "reason": "unknown"}]

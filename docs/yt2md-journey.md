@@ -1,6 +1,7 @@
 # yt2md: the whole user journey
 
 Status: **built.** Companion to [yt2md-plan.md](yt2md-plan.md).
+Version 0.2.0 dropped comments and the overview file, and waits after every refusal: see the top of the plan.
 
 Every path a person can take, what goes wrong on it, and where they end up. Three
 rules hold everywhere:

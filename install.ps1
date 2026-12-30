@@ -47,14 +47,14 @@ function Install-Yt2md {
     if (-not (Test-Path $uv)) { throw (Explain $log) }
   }
 
-  Write-Host 'Installing Python, yt-dlp, youtube-transcript-api and Deno. This takes a minute or two'
+  Write-Host 'Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two'
   $settings = @{
     UV_TOOL_DIR = Join-Path $folder 'tools'; UV_TOOL_BIN_DIR = Join-Path $folder 'bin'; UV_PYTHON_INSTALL_DIR = Join-Path $folder 'python'
     UV_CACHE_DIR = Join-Path $folder 'cache\uv'; UV_NO_CONFIG = '1'; UV_LINK_MODE = 'copy'
   }
   try {
     foreach ($name in $settings.Keys) { Set-Item "env:$name" $settings[$name] }
-    # Deno has no build for Windows on ARM, which runs the 64-bit Intel one.
+    # Windows 11 on ARM runs the 64-bit Intel build, the one that is tested everywhere.
     Invoke-Quietly $log { & $uv tool install --managed-python --python cpython-3.13-windows-x86_64-none --force --reinstall --refresh "yt2md @ $source" } | Out-Null
     $code = $global:LASTEXITCODE
   }

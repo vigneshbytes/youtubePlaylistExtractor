@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from conftest import LINK, PL
 
-from yt2md import engine, render, store, system
-from yt2md.youtube import NetworkProblem
+from yt2md import engine, store, system
+from yt2md.youtube import Blocked, NetworkProblem
 
 NOW = ("--yes", "--json")
 
@@ -15,16 +15,17 @@ def test_a_playlist_becomes_a_folder(world):
     world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
     done = world.run(LINK, *NOW)
     assert done.code == 0, done.err
-    assert world.files() == [*(f"Lecture {n}.md" for n in range(1, 8)), render.OVERVIEW]
+    assert world.files() == [f"Lecture {n}.md" for n in range(1, 8)]
     first = world.read("Lecture 1.md")
-    assert first.startswith('# Lecture 1\n\nVideo 1 in the playlist "Maths: part 1" by Open College.\n\nSource: https://www.youtube.com/watch?v=vid00000001\n\nThis is sentence 1 of lecture 1, and it')
-    assert "What lecture 1 is about." in first and "Join our degree" not in first and "first!" not in first
-    overview = world.read(render.OVERVIEW)
-    assert "Join our degree" in overview and "7. Lecture 7: https://www.youtube.com/watch?v=vid00000007" in overview
+    assert first.startswith("# Lecture 1\n\nA YouTube video by Open College.\n\nSource: https://www.youtube.com/watch?v=vid00000001\n\nThis is sentence 1 of lecture 1, and it")
+    assert "What lecture 1 is about." in first and "Join our degree" in first  # text every description repeats is kept once
+    second = world.read("Lecture 2.md")
+    assert "What lecture 2 is about." in second and "Join our degree" not in second
+    assert not any(word in world.read(name) for name in world.files() for word in ("Maths: part 1", "playlist", "omment"))
     start, end = done.event("start")[0], done.event("end")[0]
     assert (start["total"], start["to_do"], end["code"], end["saved"], end["left"]) == (7, 7, 0, 7, 0)
     video = done.event("video")[0]
-    assert (video["result"], video["captions"], video["source"], video["comments"], video["file"]) == ("saved", "person", "yt-dlp", 5, "Lecture 1.md")
+    assert (video["result"], video["captions"], video["source"], video["file"]) == ("saved", "person", "yt-dlp", "Lecture 1.md")
 
 
 def test_no_timestamps_reach_the_files(world):
@@ -48,8 +49,9 @@ def test_every_way_a_video_can_be_missing(world):
         {"saved": 3, "skipped": 3, "listed": 1, "later": 1, "failed": 3, "left": 0, "total": 11}
     assert [(m["number"], m["reason"]) for m in end["missing"]][:3] == [(2, "private"), (3, "members_only"), (4, "deleted")]
     assert "vid00000002" not in world.fetched()  # known to be private, so not asked for
-    overview = world.read(render.OVERVIEW)
-    assert "- Untitled video (video 2): private" in overview and "SILENT 6 (video 6): has no captions" in overview
+    status = world.run("status").out
+    assert "not saved: 002  Untitled video  (skipped: private)" in status and "SILENT 6  (skipped: has no captions)" in status
+    assert not [c for c in world.youtube.calls if c == ("backup", "vid00000006")]  # there are none, so nobody else is asked
     assert "written by a person" in world.read("BACKUP 8.md") and "automatic" in world.read("AUTO 10.md")
     assert "counts 13, but lists 11" in done.err
 
@@ -74,9 +76,8 @@ def test_a_grown_playlist_adds_files_and_changes_none(world):
     done = world.run(LINK, *NOW)
     assert done.code == 0 and world.fetched() == ["vid00000009", "vid00000007"]
     after = {n: world.read(n) for n in world.files()}
-    assert {n: after[n] for n in before if n != render.OVERVIEW} == {n: t for n, t in before.items() if n != render.OVERVIEW}
+    assert {n: after[n] for n in before} == before
     assert {"Lecture 9.md", "Lecture 7.md"} <= set(after)
-    assert "## Saved earlier, no longer in the playlist\n\n- Lecture 6" in after[render.OVERVIEW]
 
 
 def test_nothing_new(world):
@@ -87,21 +88,75 @@ def test_nothing_new(world):
     assert done.code == 0 and "Up to date. Saved." in done.out and not world.fetched()
 
 
-def test_refused_once_waits_refused_again_stops_and_resumes(world):
+def test_refused_waits_and_goes_on_every_time(world):
+    """Not only the first time: the count starts again with every video that is saved."""
+    world.playlist(*[f"Lecture {n}" for n in range(1, 7)])
+    details = world.youtube.details
+    tries = {}
+
+    def sometimes(self, video):
+        tries[video] = tries.get(video, 0) + 1
+        if tries[video] == 1:
+            raise Blocked("Sign in to confirm you're not a bot")
+        return details(self, video)
+    world.youtube.details = sometimes
+    try:
+        done = world.run(LINK, *NOW)
+    finally:
+        world.youtube.details = details
+    assert done.code == 0 and done.event("end")[0]["saved"] == 6 and len(done.event("wait")) == 6
+    assert world.youtube.calls.count(("renew", None)) >= 6  # each time as a new session
+
+
+def test_refused_again_and_again_waits_longer_then_stops_and_rests(world, monkeypatch):
     world.playlist(*[f"Lecture {n}" for n in range(1, 5)])
-    world.run(LINK, *NOW, "--limit", "1")
-    world.youtube.blocks = 1
-    done = world.run("resume", *NOW, "--limit", "1")
-    assert done.code == 0 and done.event("wait")[0]["reason"] == "youtube_refusing"
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (0.01, 0.02, 0.03))
+    waits = []
+    pause = engine.Engine.pause
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: (waits.append((s, why)), pause(self, 0, None))[1])
+    world.run(LINK, *NOW, "--limit", "2")
+    waits.clear()
     world.youtube.blocks = 99
+    world.youtube.calls.clear()
     done = world.run("resume", *NOW)
-    assert done.code == 4 and len(done.event("wait")) == 1
-    assert done.event("end")[0]["saved"] == 2 and done.event("end")[0]["left"] == 2
-    assert world.files() == ["Lecture 1.md", "Lecture 2.md", render.OVERVIEW]  # nothing finished is held back
+    assert done.code == 4 and waits == [(0.01, "youtube_refusing"), (0.02, "youtube_refusing"), (0.03, "youtube_refusing")]
+    assert world.fetched() == ["vid00000003", "vid00000003", "vid00000004", "vid00000003"]  # four questions, then silence
+    assert done.event("end")[0]["saved"] == 2 and done.event("end")[0]["left"] == 2 and world.files() == ["Lecture 1.md", "Lecture 2.md"]
+    # Started again at once, by hand or by a script, it rests before it asks anything.
+    monkeypatch.setattr(engine, "REST", 3600)
     world.youtube.blocks = 0
+    waits.clear()
     done = world.run("resume", "--yes")
+    assert 3500 < waits[0][0] <= 3600 and "Resting 60 min" in done.out
     assert done.code == 0 and "4 of 4 saved" in done.out
     assert world.run("resume", "--yes").out == "Nothing to continue.\n"
+
+
+def test_an_hour_when_youtube_says_an_hour(world, monkeypatch):
+    world.playlist("Lecture 1")
+    waits = []
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: waits.append(s))
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (600, 1800, 3600))
+    details = world.youtube.details
+    monkeypatch.setattr(world.youtube, "details", lambda self, v: details(self, v) if waits else (_ for _ in ()).throw(
+        Blocked("This content isn't available, try again later. Your session has been rate-limited by YouTube for up to an hour.")))
+    assert world.run(LINK, *NOW).code == 0 and waits == [3600]
+
+
+def test_slower_after_every_refusal(world, monkeypatch):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
+    pauses, details, seen = [], world.youtube.details, set()
+    monkeypatch.setattr(world.youtube, "between", (10, 10))
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: why or pauses.append(s))
+
+    def refuses_even_ones(self, video):
+        if int(video[-1]) % 2 == 0 and video not in seen:
+            seen.add(video)
+            raise Blocked("not a bot")
+        return details(self, video)
+    monkeypatch.setattr(world.youtube, "details", refuses_even_ones)
+    assert world.run(LINK, *NOW).code == 0
+    assert pauses == [10, 20, 20, 40, 40, 80]
 
 
 def test_refused_before_it_starts(world):
@@ -151,7 +206,7 @@ def test_disk_problem_stops_and_loses_nothing(world, monkeypatch):
     monkeypatch.setattr(store, "write_file", real)
     world.youtube.calls.clear()
     done = world.run("resume", *NOW)
-    assert done.code == 0 and len(world.files()) == 8
+    assert done.code == 0 and len(world.files()) == 7
     assert world.fetched() == ["vid00000006", "vid00000007"]  # the first five were kept as raw data
 
 
@@ -166,7 +221,7 @@ def test_an_unexpected_error_keeps_what_was_done(world, monkeypatch):
     monkeypatch.setattr(world.youtube, "details", odd)
     done = world.run(LINK, *NOW)
     assert done.code == 1 and "ZeroDivisionError" in done.event("error")[0]["message"]
-    assert world.files() == ["Lecture 1.md", "Lecture 2.md", render.OVERVIEW]
+    assert world.files() == ["Lecture 1.md", "Lecture 2.md"]
     assert "surprise" in next((world.home / "logs").glob("*.log")).read_text()
 
 
@@ -188,7 +243,7 @@ def test_lost_progress_is_worked_out_from_the_files(world):
         file.unlink()
     world.youtube.calls.clear()
     done = world.run(LINK, *NOW)
-    assert done.code == 0 and not world.fetched() and len(world.files()) == 4
+    assert done.code == 0 and not world.fetched() and len(world.files()) == 3
 
 
 def test_someone_elses_folder_is_left_alone(world):
@@ -208,7 +263,7 @@ def test_a_deleted_file_stays_deleted_and_a_deleted_folder_comes_back(world):
     assert "Lecture 1.md" not in world.files()
     __import__("shutil").rmtree(world.out / "Maths： part 1")
     world.run(LINK, *NOW)
-    assert len(world.files()) == 3 and not world.fetched()
+    assert len(world.files()) == 2 and not world.fetched()
 
 
 def test_another_folder_gets_every_file_without_youtube(world, tmp_path):
@@ -217,7 +272,7 @@ def test_another_folder_gets_every_file_without_youtube(world, tmp_path):
     world.youtube.calls.clear()
     done = world.run(LINK, *NOW, "--out", str(tmp_path / "Study"))
     assert done.code == 0 and not world.fetched()
-    assert len(list((tmp_path / "Study" / "Maths： part 1").iterdir())) == 3 == len(world.files())
+    assert len(list((tmp_path / "Study" / "Maths： part 1").iterdir())) == 2 == len(world.files())
 
 
 def test_rebuild(world):
@@ -228,11 +283,9 @@ def test_rebuild(world):
     (folder / "Lecture 2.md").unlink()
     world.youtube.calls.clear()
     assert world.run("rebuild", str(folder)).code == 2
-    done = world.run("rebuild", str(folder), "--yes", "--comments", "0")
+    done = world.run("rebuild", str(folder), "--yes")
     assert done.code == 0 and "Rebuilt 1 files. Kept 1 that you edited." in done.out and not world.youtube.calls
-    assert world.read("Lecture 1.md") == "my own notes" and render.COMMENTS_HEADING not in world.read("Lecture 2.md")
-    world.run("rebuild", str(folder), "--yes")  # the choice about comments is remembered
-    assert render.COMMENTS_HEADING not in world.read("Lecture 2.md")
+    assert world.read("Lecture 1.md") == "my own notes" and "sentence 1 of lecture 2" in world.read("Lecture 2.md")
     assert world.run("rebuild", "/nowhere", "--yes").code == 2
 
 
@@ -250,7 +303,7 @@ def test_dry_run_saves_nothing(world, tmp_path):
     world.playlist("Lecture 1", "PRIVATE 2", "Lecture 3")
     done = world.run(LINK, *NOW, "--dry-run", "--out", str(tmp_path / "New"))
     assert done.code == 0 and [v["number"] for v in done.event("video")] == [1, 3] and done.event("video")[0]["result"] == "to_do"
-    assert done.event("start")[0]["seconds_estimate"] == 80 and done.event("start")[0]["folder"] is None
+    assert done.event("start")[0]["seconds_estimate"] == 50 and done.event("start")[0]["folder"] is None
     assert not (tmp_path / "New").exists() and not world.files() and not list((world.home / "runs").glob("*"))
 
 
@@ -265,7 +318,7 @@ def test_one_video(world):
     assert world.run(both, *NOW, "--video").code == 0
     world.youtube.calls.clear()
     world.run(both, *NOW, "--playlist")
-    assert world.files() == ["Lecture 5.md", render.OVERVIEW] and not world.fetched()  # saved data is shared
+    assert world.files() == ["Lecture 5.md"] and not world.fetched()  # saved data is shared
 
 
 def test_several_links_and_the_worst_result(world):
@@ -276,7 +329,7 @@ def test_several_links_and_the_worst_result(world):
 
 
 @pytest.mark.parametrize("args, code, says", [
-    (["https://vimeo.com/1"], 2, "not a YouTube link"), ([], 2, "Give a link"), ([LINK, "--comments", "500"], 2, "0 to 100"),
+    (["https://vimeo.com/1"], 2, "not a YouTube link"), ([], 2, "Give a link"), ([LINK, "--limit", "0"], 2, "from 1"),
     ([LINK, "--limit", "0"], 2, "from 1"), (["resume", "r99"], 2, 'no run "r99"'), (["status", "x"], 2, "nothing after it"),
     (["rebuild"], 2, "Say which folder"), (["update"], 5, "not set up by the yt2md installer"), (["uninstall", "--yes"], 5, "not set up by"),
 ])
@@ -313,17 +366,17 @@ def test_status(world):
     assert world.run("status", "--json").events[0]["left"] == 1
 
 
-def test_options_are_remembered_by_resume(world):
+def test_the_language_is_remembered_by_resume(world):
     world.playlist("Lecture 1", "Lecture 2")
-    world.run(LINK, *NOW, "--limit", "1", "--comments", "0")
+    world.run(LINK, *NOW, "--limit", "1", "--lang", "hi")
     world.run("resume", *NOW)
-    assert all(render.COMMENTS_HEADING not in world.read(n) for n in world.files())
+    assert {json.loads(f.read_text(encoding="utf-8"))["lang"] for f in world.home.glob("raw/*.json")} == {"hi"}
 
 
 def test_doctor(world):
     done = world.run("doctor", "--json")
     seen = done.events[0]
-    assert seen["event"] == "doctor" and set(seen["parts"]) == {"yt-dlp", "youtube-transcript-api", "Rich", "Deno"}
+    assert seen["event"] == "doctor" and set(seen["parts"]) == {"yt-dlp", "youtube-transcript-api", "Rich"}
     text = json.dumps(seen) + world.run("doctor").out
     import getpass
     import socket
@@ -367,7 +420,7 @@ def test_the_file_name_is_the_title(world):
     done = world.run(LINK, "--yes", "--json")
     assert done.code == 0 and done.event("end")[0]["saved"] == 10
     assert set(world.files()) == {"What is AI？ ｜ Lecture： 1.md", "C：⧹temp ＂quoted＂ ＜b＞＊＜⧸b＞ 50⧸50 2.md", "．NET basics 3.md", "गणित का परिचय： भाग 4.md", "ما هو الذكاء؟ 5.md",
-                                  "👩‍🔬 Science… 6.md", "Same title 7.md", "x" * 97 + " 8.md", "Playlist overview 9.md", "Ends with dots... 10.md", render.OVERVIEW}
+                                  "👩‍🔬 Science… 6.md", "Same title 7.md", "x" * 97 + " 8.md", "Playlist overview 9.md", "Ends with dots... 10.md"}
     for title in titles:
         name = next(v["file"] for v in done.event("video") if v["title"] == title)
         assert world.read(name).startswith(f"# {title}\n\n")
@@ -376,15 +429,15 @@ def test_the_file_name_is_the_title(world):
 def test_two_videos_with_one_title_both_get_a_file(world, monkeypatch):
     world.playlist("Lecture 1", "Lecture 2", "Lecture 3")
     details = world.youtube.details
-    monkeypatch.setattr(world.youtube, "details", lambda self, v: {**details(self, v), "title": "lecture" if v.endswith("2") else render.OVERVIEW[:-3] if v.endswith("3") else "Lecture"})
+    monkeypatch.setattr(world.youtube, "details", lambda self, v: {**details(self, v), "title": "lecture" if v.endswith("2") else "Other" if v.endswith("3") else "Lecture"})
     world.run(LINK, "--yes")
-    assert world.files() == ["Lecture.md", "Playlist overview (2).md", render.OVERVIEW, "lecture (2).md"]
+    assert world.files() == ["Lecture.md", "Other.md", "lecture (2).md"]
 
 
 def test_hundreds_of_videos_in_one_go(world):
     world.playlist(*(f"Lecture {n}" for n in range(1, 401)))
     done = world.run(LINK, "--yes", "--all", "--json")
-    assert done.code == 0 and done.event("end")[0]["saved"] == 400 and len(world.files()) == 401
+    assert done.code == 0 and done.event("end")[0]["saved"] == 400 and len(world.files()) == 400
 
 
 def test_a_drive_that_goes_away_while_a_name_is_chosen(world, monkeypatch):
@@ -402,7 +455,7 @@ def test_a_drive_that_goes_away_while_a_name_is_chosen(world, monkeypatch):
     monkeypatch.setattr(Path, "exists", exists)
     assert done.code == 5 and "Cannot write to" in done.event("end")[0]["message"], done.out + done.err
     done = world.run("resume", "--yes", "--json")
-    assert done.code == 0 and done.event("end")[0]["saved"] == 7 and len(world.files()) == 8
+    assert done.code == 0 and done.event("end")[0]["saved"] == 7 and len(world.files()) == 7
     assert len(world.fetched()) == 7  # what was fetched before is not fetched again
 
 
@@ -450,6 +503,5 @@ def test_a_drive_that_goes_away_at_any_moment(world, monkeypatch):
         assert done.code in (0, 5), (gone_at, done.out, done.err)
         done = world.run(LINK, "--yes", "--json")
         assert done.code == 0, (gone_at, done.out, done.err)
-        assert world.files() == [*(f"{t}.md" for t in titles), render.OVERVIEW], gone_at
-        assert "7. Lecture 7" in world.read(render.OVERVIEW)
+        assert world.files() == [f"{t}.md" for t in titles], gone_at
     assert 5 in codes

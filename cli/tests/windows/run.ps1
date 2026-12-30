@@ -4,7 +4,9 @@
 #
 # Everything the test needs, its own Python included, goes into one folder: %USERPROFILE%\yt2md-test.
 # yt2md itself is installed where it always goes, used, and uninstalled. No administrator rights.
-# Reads no personal files, takes no pictures, touches no clipboard, and masks the names of user and computer.
+# Opens no personal files, takes no pictures, touches no clipboard, and masks the names of user and computer.
+# To find leftovers it compares the names of what lies in the home, AppData, Temp and desktop folders before
+# and after, and shows only new names that look like its own.
 param([int]$Videos = 3, [string]$Version = 'local-extraction')
 
 $ErrorActionPreference = 'Stop'
@@ -52,7 +54,7 @@ try {
   $ErrorActionPreference = 'Continue'
   Write-Host "`nPart 1: the tool's own tests (about 2 minutes)`n"
   Set-Location "$code\cli"
-  & $uv run --quiet --managed-python --python $python pytest -q -p no:cacheprovider
+  & $uv run --quiet --managed-python --python $python pytest -q -rs -p no:cacheprovider
   if ($LASTEXITCODE) { $good = $false }
 
   Write-Host "`nPart 2: installing, using and removing yt2md as a person does (10 to 20 minutes, with long pauses on purpose)`n"

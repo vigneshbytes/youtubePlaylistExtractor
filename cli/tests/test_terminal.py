@@ -33,10 +33,10 @@ class Program(Terminal):
 def test_first_time_start_to_end(tmp_path):
     t = Program(tmp_path)
     t.expect("Paste a YouTube playlist or video link").type(LINK)
-    t.expect("Maths by Open College, 6 videos").expect(f"Save to {DOWNLOADS}?").type()
+    t.expect("Maths, 6 videos").expect(f"Save to {DOWNLOADS}?").type()
     t.expect("✓ 006  Lecture 6").expect("Done in").expect("6 of 6 saved").expect(f"Folder: {Path(DOWNLOADS, 'Maths')}")
     t.expect("Q = leave").type("q")
-    assert t.end() == 0 and len(t.files) == 7
+    assert t.end() == 0 and len(t.files) == 6
 
 
 def test_bad_links_loop_and_then_help(tmp_path):
@@ -79,10 +79,10 @@ def test_ctrl_c_once_finishes_the_video_then_resume(tmp_path):
     t = Program(tmp_path, LINK, "--out", str(tmp_path / "me/Downloads"), delay=0.3)
     t.expect("Now: 002")
     t.interrupt().expect("Finishing this video first").expect("Paused. 2 of 6 saved").expect("yt2md resume")
-    assert t.end() == 130 and t.files == ["Lecture 1.md", "Lecture 2.md", "Playlist overview.md"]
+    assert t.end() == 130 and t.files == ["Lecture 1.md", "Lecture 2.md"]
     t = Program(tmp_path)
     t.expect('"Maths" is unfinished: 2 of 6 saved. Continue?').type().expect("6 of 6 saved").expect("Q = leave").type("q")
-    assert t.end() == 0 and len(t.files) == 7
+    assert t.end() == 0 and len(t.files) == 6
 
 
 def test_ctrl_c_twice_stops_at_once(tmp_path):
@@ -109,7 +109,7 @@ def test_killed_or_power_cut_loses_nothing_finished(tmp_path):
     t.end()
     t = Program(tmp_path, "resume", "--yes")
     t.expect(" of 6 videos to get").expect("6 of 6 saved")  # how many depends on how fast it was killed
-    assert t.end() == 0 and len(t.files) == 7 and not list((t.home / "Downloads").rglob("*.tmp"))
+    assert t.end() == 0 and len(t.files) == 6 and not list((t.home / "Downloads").rglob("*.tmp"))
 
 
 def test_returning_with_new_and_failed(tmp_path):
@@ -118,7 +118,7 @@ def test_returning_with_new_and_failed(tmp_path):
     assert t.end() == 3
     t = Program(tmp_path, plan={PL: {"title": "Maths", "videos": ["Lecture 1", "Lecture 2", "Lecture 3"]}})
     t.expect("video link:").type(LINK).expect("saved this playlist before. There are 1 new and 1 that failed before")
-    t.expect("3 of 3 saved").expect('Delete the old "Playlist overview"').expect("Q = leave").type("q")
+    t.expect("3 of 3 saved").expect("Q = leave").type("q")
     assert t.end() == 0
 
 
@@ -140,7 +140,7 @@ def test_retry_the_failed_ones_twice_at_most(tmp_path):
 
 def test_large_playlist_offers_a_part(tmp_path):
     t = Program(tmp_path, plan={PL: {"title": "Maths", "videos": [f"Lecture {n}" for n in range(1, 251)]}})
-    t.expect("video link:").type(LINK).expect("Save to").type().expect("250 videos, about 2.8 hours").type("3")
+    t.expect("video link:").type(LINK).expect("Save to").type().expect("250 videos, about 1.7 hours").type("3")
     assert t.end() == 0 and not t.files
 
 

@@ -1,4 +1,4 @@
-"""Turns captions, descriptions and comments into clean text. Words are never rewritten."""
+"""Turns captions and descriptions into clean text. Words are never rewritten."""
 
 import html
 import re
@@ -15,8 +15,6 @@ _SOUND_WORDS = re.compile(
     r"\((?:upbeat |soft |gentle |dramatic )?(?:music|applause|laughter|laughing|laughs|cheering|cheers|silence)"
     r"(?: playing| continues)?\)", re.I)
 _TIME = r"[(\[]?(?:\d{1,2}:)?\d{1,3}:[0-5]\d[)\]]?"
-_ANY_TIME = re.compile(rf"(?<![\w:]){_TIME}(?![\w:])(?!\s*(?:am|pm|a\.m|p\.m)\b)", re.I)
-_SAID_TIME = re.compile(rf"(?:\b(?:at|around|about|from|after|till|until|to|by)\s+|@\s*)?{_ANY_TIME.pattern}", re.I)
 _LINE_TIME = re.compile(rf"^\s*[-*•▶►]*\s*{_TIME}(?:\s*[-–—]\s*{_TIME})?\s*[-–—:|.)]*\s*|\s*[-–—:|(]*\s*{_TIME}\s*$")
 _HASHTAG = re.compile(r"(?<![\w&/#])#([^\W\d_][\w-]*)")
 _URL = re.compile(r"https?://\S+|www\.\S+")
@@ -213,51 +211,3 @@ class SharedLines:
 
 def _key(line: str) -> str:
     return re.sub(r"[\W_]+", " ", line.lower()).strip() or line
-
-
-# --- comments ---------------------------------------------------------------------------
-
-def comments(items: list[dict], limit: int) -> list[dict]:
-    """The top comments, each with its replies below it: {who, owner, text, replies}.
-    Leaves out links, repeats and very short ones, unless somebody answered them."""
-    below: dict[str, list[dict]] = {}
-    for item in items if limit else ():
-        below.setdefault(item.get("parent") or "root", []).append(item)
-
-    def thread(item: dict, *, reply: bool = False) -> dict | None:
-        replies = [r for i in below.get(item.get("id") or "", ()) if (r := thread(i, reply=True))]
-        said = _comment_text(item.get("text"))
-        if not said or not (replies or _says_something(said, reply=reply)):
-            return None
-        return {"who": one_line(item.get("author")) or "someone", "owner": bool(item.get("owner")), "text": said, "replies": replies}
-
-    result, seen = [], set()
-    for item in below.get("root", ()):
-        made = thread(item)
-        if made and (made["replies"] or _key(made["text"]) not in seen):
-            seen.add(_key(made["text"]))
-            result.append(made)
-        if len(result) >= limit:
-            break
-    return result
-
-
-def replies(threads: list[dict]) -> int:
-    return sum(1 + replies([t]) for thread in threads for t in thread["replies"])
-
-
-def _comment_text(text: str | None) -> str:
-    text = _SAID_TIME.sub(" ", one_line(html.unescape(text or "")))
-    text = re.sub(r"\s+([,.!?])", r"\1", " ".join(text.split()))
-    return text[:1500].rsplit(" ", 1)[0] + " …" if len(text) > 1500 else text
-
-
-def _says_something(text: str, *, reply: bool) -> bool:
-    """An answer may be shorter than a comment that stands alone."""
-    text = _URL.sub(" ", text)
-    words, letters = len(text.split()), sum(c.isalpha() for c in text)
-    if reply:
-        text = re.sub(r"(?<!\S)@\S+", " ", text)
-        words, letters = len(text.split()), sum(c.isalnum() for c in text)
-    dense = len(_NO_SPACES.findall(text))
-    return (words >= 3 and letters >= 6 or dense >= 4) if reply else (words >= 4 or dense >= 8) and letters >= 12

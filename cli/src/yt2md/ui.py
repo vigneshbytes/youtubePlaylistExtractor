@@ -131,6 +131,10 @@ def unsaved(run: dict) -> list[dict]:
                    (store.SKIPPED, store.LISTED, store.LATER, store.FAILED)), key=lambda v: v["position"])
 
 
+def missing(video: dict) -> str:
+    return f"{video['position']:03}  {_title(video)[:50]}  ({outcome(video)[1]})"
+
+
 def report(run: dict, code: int, tried: list[dict], problem: str, seconds: float) -> list[str]:
     numbers = store.counts(run)
     saved, total = numbers["saved"], numbers["total"]
@@ -155,17 +159,13 @@ def report(run: dict, code: int, tried: list[dict], problem: str, seconds: float
     if good:
         person = sum(v.get("captions") == "person" for v in good)
         rows = [("Written by a person", person), ("Automatic captions", len(good) - person),
-                ("With the backup tool", sum(v.get("source") == "youtube-transcript-api" for v in good)),
-                ("Comments", sum(v.get("comments") or 0 for v in good)),
-                ("Replies to them", sum(v.get("replies") or 0 for v in good))]
+                ("With the backup tool", sum(v.get("source") == "youtube-transcript-api" for v in good))]
         lines += [f"  {name:<22}{count:>6,}" for name, count in rows if count]
-    missing = unsaved(run)
-    if missing:
-        lines += ["", "  Not saved:"]
-        for video in missing[:15]:
-            lines.append(f"  {video['position']:03}  {_title(video)[:50]}  ({outcome(video)[1]})")
-        if len(missing) > 15:
-            lines.append(f"  and {len(missing) - 15} more, listed in {render.OVERVIEW}")
+    lost = unsaved(run)
+    if lost:
+        lines += ["", "  Not saved:", *(f"  {missing(video)}" for video in lost[:15])]
+        if len(lost) > 15:
+            lines.append(f"  and {len(lost) - 15} more. See them all with: yt2md status")
     if numbers["left"]:
         lines += ["", f"  {numbers['left']} still to get. Progress is saved."]
     if good:
@@ -179,13 +179,11 @@ def report(run: dict, code: int, tried: list[dict], problem: str, seconds: float
         steps.append(f"If it keeps failing, report it: {ISSUES}")
     elif numbers["left"]:
         steps.append("Continue any time: yt2md resume")
-    elif any(v["status"] == store.FAILED for v in missing):
+    elif any(v["status"] == store.FAILED for v in lost):
         steps.append("Try the failed ones again: yt2md resume")
     if good and code in (0, 3):
         steps.append("In SurfSense, choose + > Upload folder... and pick this folder."
                      if run["kind"] == "playlist" else "Upload the file to SurfSense, or open it in any text editor.")
-        if run.get("uploaded_before") and run["kind"] == "playlist":
-            steps.append(f'Delete the old "{render.OVERVIEW.removesuffix(".md")}" in SurfSense first. The other files are safe to upload again.')
         if len(good) > 200:
             steps.append("That is a lot of files. SurfSense will need a while, so upload them in parts.")
     if steps:
@@ -296,7 +294,7 @@ class Json(Plain):
 
     def video(self, video: dict) -> None:
         saved = video["status"] in (store.FETCHED, store.SAVED)
-        extra = {k: video.get(k) for k in (("captions", "source", "comments", "replies", "file") if saved else ("reason",))}
+        extra = {k: video.get(k) for k in (("captions", "source", "file") if saved else ("reason",))}
         self.emit("video", number=video["position"], id=video["id"], title=video.get("title"),
                   result="saved" if saved else video["status"], **extra)
 

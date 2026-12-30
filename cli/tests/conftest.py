@@ -54,12 +54,13 @@ def world(tmp_path, monkeypatch, capsys):
     (tmp_path / "Downloads").mkdir()
     monkeypatch.setenv("YT2MD_HOME", str(tmp_path / "tool"))
     monkeypatch.setattr(paths, "downloads", lambda: tmp_path / "Downloads")
-    for name, value in (("BETWEEN_VIDEOS", (0, 0)), ("BEFORE_CAPTIONS", 0), ("BLOCK_WAIT", 0.02), ("OFFLINE_CHECK", 0.01), ("OFFLINE_LIMIT", 0.1)):
+    for name, value in (("REFUSED_WAITS", (0.02,) * 3), ("REST", 0), ("OFFLINE_CHECK", 0.01), ("OFFLINE_LIMIT", 0.1)):
         monkeypatch.setattr(engine, name, value)
     monkeypatch.setattr(engine, "online", lambda: True)
     monkeypatch.setattr(system, "awake", __import__("contextlib").nullcontext)
     monkeypatch.setattr(fake.FakeYouTube, "plan", {})
     monkeypatch.setattr(fake.FakeYouTube, "calls", [])
     monkeypatch.setattr(fake.FakeYouTube, "blocks", 0)
+    monkeypatch.setattr(fake.FakeYouTube, "between", (0, 0))
     monkeypatch.setattr(fake.FakeYouTube, "offline", 0)
     return World()

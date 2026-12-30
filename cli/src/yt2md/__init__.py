@@ -1,3 +1,3 @@
 """yt2md: save a YouTube playlist as clean Markdown files."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

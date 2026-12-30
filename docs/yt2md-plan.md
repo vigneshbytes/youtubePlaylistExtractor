@@ -4,6 +4,16 @@ Status: **built**, as a preview. This is the plan it was built from, updated whe
 showed something better. The manual is the [README](../README.md), and every path through
 the tool is in [yt2md-journey.md](yt2md-journey.md).
 
+**Changed in 0.2.0, after tests on a home computer.** YouTube refused there after 6 videos, even without
+comments. Where this plan says otherwise, the following is what holds:
+
+- No comments, no playlist name or position in the files, and no overview file. `yt2md status` lists what
+  could not be saved.
+- One yt-dlp session for a whole run, with its own defaults, `sleep` preset and retries, and without the
+  requests that prepare a video file: 3 requests for each video instead of 7. Deno is no longer needed.
+- A refusal does not end a run. yt2md waits 10, 30, then 60 minutes, counts from the start again after
+  each saved video, and doubles its pauses. After giving up it rests for an hour, even when restarted.
+
 Give it a YouTube playlist or video link. It saves one clean `.md` file per video,
 plus an overview of the playlist, ready to upload to SurfSense or another RAG app.
 It runs on the user's own computer, because YouTube blocks most cloud servers.

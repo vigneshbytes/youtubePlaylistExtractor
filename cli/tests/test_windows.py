@@ -15,7 +15,7 @@ if os.name != "nt":
 
 from conftest import LINK, PL
 from test_terminal import Program
-from yt2md import paths, render, system
+from yt2md import paths, system
 
 ADMIN = bool(ctypes.windll.shell32.IsUserAnAdmin())
 needs_admin = pytest.mark.skipif(not ADMIN, reason="this check itself needs an administrator")
@@ -30,18 +30,15 @@ def held(path: Path):
     return lambda: ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
 
 
-def test_an_overview_open_elsewhere_is_said_and_updated_next_time(world):
+def test_a_file_open_elsewhere_does_not_stop_a_run(world):
+    """Excel and others lock what they show. A new run never touches files that are done."""
     world.playlist("Lecture 1")
     world.run(LINK, "--yes")
     world.playlist("Lecture 1", "Lecture 2")
-    let_go = held(world.out / "Maths： part 1" / render.OVERVIEW)
+    let_go = held(world.out / "Maths： part 1" / "Lecture 1.md")
     done = world.run(LINK, "--yes")
     let_go()
-    assert done.code == 0 and "Close Playlist overview.md" in done.out and "Lecture 2.md" in world.files()
-    assert not [f for f in world.files() if f.endswith(".tmp")]
-    world.playlist("Lecture 1", "Lecture 2", "Lecture 3")
-    world.run(LINK, "--yes")
-    assert "3. Lecture 3" in world.read(render.OVERVIEW)
+    assert done.code == 0 and world.files() == ["Lecture 1.md", "Lecture 2.md"]
 
 
 def test_a_file_in_use_is_removed_once_it_is_free(tmp_path):
@@ -144,5 +141,5 @@ def test_a_full_disk_then_a_drive_pulled_out(tmp_path, small_disk):
     plug()
     t.type().expect("40 of 40 saved", 60).expect("Folder: Y:\\Maths")
     assert t.end() == 0
-    assert sorted(p.name for p in Path("Y:/Maths").iterdir()) == [*(f"Lecture {n}.md" for n in sorted(range(1, 41), key=str)), render.OVERVIEW]
+    assert sorted(p.name for p in Path("Y:/Maths").iterdir()) == [f"Lecture {n}.md" for n in sorted(range(1, 41), key=str)]
     assert all(p.stat().st_size > 200 for p in Path("Y:/Maths").iterdir())

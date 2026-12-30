@@ -17,7 +17,7 @@ def look(captions: dict) -> str:
     return f"{captions['kind']}, {captions['language']}, {len(captions['cues'])} lines -> {words} words in {len(said)} paragraphs"
 
 
-reader = youtube.YouTube(Path(sys.argv[1]), comments=0)
+reader = youtube.YouTube(Path(sys.argv[1]))
 choose = youtube.choose_track
 youtube.choose_track = lambda info, lang=None: choose({**info, "subtitles": {}}, lang)
 raw = reader.details(VIDEO)

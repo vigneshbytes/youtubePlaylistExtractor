@@ -95,8 +95,6 @@ def raw(i: int, title: str, said: str, language: str = "English") -> dict:
         cues.append([n * 400, n * 400 + 3100, " ".join(words[n:n + 8])])
     return {"id": f"lecture{i:04}", "title": f"L{i + 1}: {title}", "channel": "Open College", "upload_date": "2024-01-01",
             "duration": len(words) // 2, "description": ADVERT, "tags": ["science", "lecture"], "chapters": [],
-            "comments": [{"id": c, "parent": "root", "author": "@viewer", "text": c} for c in ("Thank you so much for this wonderful and clear lecture, sir", "Who else is watching this one day before the exam",
-                                               "The best explanation of this topic I have ever seen on this site", "Please upload the next part as soon as you can")],
             "captions": {"kind": "person", "language": language, "source": "yt-dlp", "cues": cues}}
 
 
@@ -113,16 +111,15 @@ def timestamped(r: dict) -> str:
 
 
 def ours(r: dict, shared: set[str]) -> str:
-    return render.video_file(r, number=1, playlist="Science lectures", shared=shared)
+    return render.video_file(r, shared=shared)
 
 
 def ours_repeating_the_title(r: dict, shared: set[str]) -> str:
     made = ours(r, shared)
-    head, rest = made.split("\n\n## Video details")[0].split("\n\n", 2)[:2], made.split("\n\n", 2)[2]
-    said, _, tail = rest.partition(f"\n\n## {render.COMMENTS_HEADING}")
-    blocks = said.split("\n\n")
+    said, _, details = made.partition("\n\n## Video details")
+    head, blocks = said.split("\n\n")[:3], said.split("\n\n")[3:]
     grouped = [f"## {r['title']}\n\n" + "\n\n".join(blocks[i:i + 3]) for i in range(0, len(blocks), 3)]
-    return "\n\n".join([*head, *grouped]) + f"\n\n## {render.COMMENTS_HEADING}{tail}"
+    return "\n\n".join([*head, *grouped]) + f"\n\n## Video details{details}"
 
 
 class Search:

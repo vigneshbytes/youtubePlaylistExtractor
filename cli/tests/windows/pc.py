@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 HOME = Path(os.environ["LOCALAPPDATA"]) / "yt2md"
 COMMAND = HOME / "bin" / "yt2md.exe"
 PLAYLIST = "https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi"
-results = []
+results, skipped = [], []
 
 
 def masked(said) -> str:
@@ -143,17 +143,13 @@ def checked(file: Path) -> str:
     said = file.read_text(encoding="utf-8")
     lines = said.splitlines()
     assert lines[0].startswith("# ")
-    if file.name == "Playlist overview.md":
-        return f"{file.name}: {len(re.findall(r'^[0-9]+[.] .*watch[?]v=', said, re.M))} videos listed"
     title = lines[0][2:]
     twins = str.maketrans('<>:"/\\|?*', "＜＞：＂⧸⧹｜？＊")
     assert file.stem == title.translate(twins), f"{file.name} is not {title}"
     assert re.fullmatch(r"Source: https://www[.]youtube[.]com/watch[?]v=[\w-]{11}", lines[4]), lines[:6]
-    comments = said[said.index("## Viewer comments"):said.index("## Video details")] if "## Viewer comments" in said else ""
-    top, replies = re.findall(r"^- (\S+)", comments, re.M), re.findall(r"^ +- (\S+?)(?: \(channel owner\))?, replying to \S+: ", comments, re.M)
-    assert len(top) <= 100 and "someone:" not in top
-    words = len(re.split(r"\n## (?:Description|Viewer comments|Video details)", said)[0].split())
-    return f"{file.name}: {file.stat().st_size / 1000:.0f} KB, {words} words spoken, {len(top)} comments, {len(replies)} replies"
+    assert "## Viewer comments" not in said and "in the playlist" not in lines[2]
+    words = len(re.split(r"\n## (?:Description|Video details)", said)[0].split())
+    return f"{file.name}: {file.stat().st_size / 1000:.0f} KB, {words} words spoken, {said.count(chr(10) + '## ') - 1 - ('## Description' in said)} chapters"
 
 
 def until(check, seconds: float = 30):
@@ -210,7 +206,7 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                 continue
             with step(f"A new {name} window knows the command, and a quoted link works"):
                 t = shell(name)
-                t.type("yt2md --version").expect("yt2md 0.1.0", 60)
+                t.type("yt2md --version").expect("yt2md 0.2.0", 60)
                 t.type('yt2md "https://www.youtube.com/watch?v=abc&list=x" --yes').expect("yt2md", 5)
                 t.type("yt2md doctor").expect("Everything is in order", 90)
                 t.type("exit").end(30)
@@ -227,7 +223,7 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
             until(lambda: not running(HOME))
             note("it opened, understood what was typed, and closed again")
 
-        refused = False
+        refused, words = False, ""
         with step(f"{videos} real videos from YouTube, in a folder with spaces, ü and Hindi") as note:
             out.mkdir()
             t = Terminal([COMMAND, PLAYLIST, "--limit", str(videos), "--out", out], new_terminal(), cwd=work, columns=160)
@@ -246,8 +242,12 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                     t.expect("Q = leave", 5).type("q")
             code = t.end(60)
             files = sorted(p for p in out.rglob("*.md"))
-            note(f"exit code {code}, refused by YouTube: {refused}, {len(files)} files")
-            assert refused or len(files) == videos + 1, seen[-1200:]
+            if refused:
+                log = sorted((HOME / "logs").glob("run-*.log"))[-1].read_text(encoding="utf-8", errors="replace")
+                words = next((line for line in log.splitlines() if "refused at" in line), "not in the log")
+                note(f"NOT SEEN: YouTube refused. {len(files)} files. Its words: {words[:400]}")
+            note(f"exit code {code}, {len(files)} files")
+            assert refused or len(files) == videos, seen[-1200:]
             for file in files:
                 note(checked(file))
 
@@ -265,6 +265,10 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                 done = tool("status", "--json")
                 note(done.stdout.strip()[-400:])
                 assert json.loads(done.stdout.splitlines()[0])["saved"] == videos + 1
+
+        else:
+            skipped.extend(["Automatic captions and the backup tool, with the real YouTube", "Ctrl+C in the middle, then going on where it stopped"])
+            print("SKIP the two other steps with the real YouTube, because it refused", flush=True)
 
         with step("Installing or updating while a window is open changes nothing, and says why") as note:
             t = Terminal([COMMAND], new_terminal(), cwd=work, columns=160).expect("Type Q at any question", 60)
@@ -316,5 +320,5 @@ if __name__ == "__main__":
     a = p.parse_args()
     with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix="work-", ignore_cleanup_errors=True) as folder:
         main(a.address, a.source, a.videos, Path(folder))
-    print(f"\n{sum(good for good, _ in results)} of {len(results)} steps passed.")
+    print(f"\n{sum(good for good, _ in results)} of {len(results)} steps passed." + (f" {len(skipped)} SKIPPED: YouTube refused this connection." if skipped else ""))
     sys.exit(not all(good for good, _ in results))
