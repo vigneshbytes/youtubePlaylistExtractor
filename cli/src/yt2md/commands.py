@@ -196,13 +196,16 @@ class Commands:
         remembered = self.memory.get(memory.WORKSPACE)
         wanted = said or self.args.workspace or remembered
         if wanted:
-            for w in spaces:
-                if str(w.id) == str(wanted).strip() or surfsense.key(w.name) == surfsense.key(str(wanted).strip()):
-                    return w
+            wanted = str(wanted).strip()
+            found = [w for w in spaces if str(w.id) == wanted] or [w for w in spaces if surfsense.key(w.name) == surfsense.key(wanted)]
+            if len(found) == 1:
+                return found[0]
+            if found:
+                spaces = found
         if len(spaces) == 1 and not wanted:
             return spaces[0]
         names = ", ".join(f'{w.id} "{w.name}"' for w in spaces)
-        first = f'SurfSense has no workspace "{wanted}".' if wanted else "Which workspace?"
+        first = "Which workspace?" if not wanted else f'Several workspaces are called "{wanted}".' if spaces and surfsense.key(spaces[0].name) == surfsense.key(wanted) else f'SurfSense has no workspace "{wanted}".'
         raise Problem(2, f"{first} There are: {names}. Add --workspace NUMBER, or let yt2md remember one.", "workspace_needed",
                       [(f'Always use "{w.name}"', f"yt2md remember workspace {w.id}") for w in spaces[:5]])
 

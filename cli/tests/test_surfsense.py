@@ -126,14 +126,18 @@ def test_saving_and_adding_in_one_go(world, desk):
 
 
 def test_several_workspaces(world, desk, notes):
-    other = desk.add_workspace("Führerschein")
+    name = f"Führerschein {desk.space}"
+    other = desk.add_workspace(name)
     world.run("forget", "workspace")
     asked = world.run("surfsense", "tree", "--json")
-    assert asked.code == 2 and asked.event("error")[0]["kind"] == "workspace_needed" and f'{other} "Führerschein"' in asked.event("error")[0]["message"]
-    assert world.run("surfsense", "add", str(notes / "Week 1/गणित.md"), "--workspace", "führerschein".upper()).code == 0
-    assert world.run("remember", "workspace", "Führerschein", "--json").event("remembered")[0]["value"] == str(other)
+    assert asked.code == 2 and asked.event("error")[0]["kind"] == "workspace_needed" and f'{other} "{name}"' in asked.event("error")[0]["message"]
+    assert world.run("surfsense", "add", str(notes / "Week 1/गणित.md"), "--workspace", name.upper()).code == 0
+    assert world.run("remember", "workspace", name, "--json").event("remembered")[0]["value"] == str(other)
     assert list(sources(world)) == ["गणित.md"]
     assert world.run("surfsense", "tree", "--workspace", "77777").code == 2
+    twin = desk.add_workspace(name)
+    error = world.run("surfsense", "tree", "--workspace", name, "--json").event("error")[0]
+    assert error["kind"] == "workspace_needed" and "Several" in error["message"] and f"{twin} " in error["message"] and "My Workspace" not in error["message"]
 
 
 # --- closed, moved, broken ---
