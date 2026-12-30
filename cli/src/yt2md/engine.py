@@ -22,8 +22,11 @@ SECONDS_PER_VIDEO = 25  # until there are real ones to go by
 # yt-dlp repeats failed requests itself, but gives up at once when YouTube asks for proof of not being
 # a robot. So this part is ours: wait longer each time, and go on slower for the rest of the run.
 REFUSED_WAITS = (600, 1800, 3600)  # each time YouTube refuses again before one more video was saved
-REST = 3600  # after giving up, no request for this long, also when yt2md is started again
+REST = 3600  # after giving up, no request for this long
+# All of this also holds for the next run. An assistant that saves ten links one by one starts ten runs, and to
+# YouTube they are one visitor.
 SLOWER, SLOWEST = 2, 8  # the pause between videos, times this after every refusal, up to that
+SLOW_FOR = 6 * 3600  # so long after a refusal, a new run begins with the slower pauses
 OFFLINE_CHECK, OFFLINE_LIMIT = 15, 1800
 SAME_FAILURES = 5
 HOLD = 5  # files wait for this many videos, so repeated description text is recognised
@@ -61,7 +64,8 @@ class Engine:
     def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, lang: str | None = None) -> None:
         self.store, self.youtube, self.ui, self.stop = files, youtube, ui, stop
         self.lang = lang
-        self.slower = 1
+        before = files.manners()
+        self.slower = min(SLOWEST, max(1, before.get("slower", 1))) if 0 <= time.time() - before.get("refused", 0) < SLOW_FOR else 1
         self.run: dict | None = None
         self.pace: Pace | None = None
         self.told = False
@@ -71,10 +75,23 @@ class Engine:
 
     def rest(self) -> None:
         """Knocking again and again is what would make YouTube refuse for longer."""
-        left = self.store.gave_up() + REST - time.time()
-        if 0 < left <= REST:
-            self.ui.say(f"YouTube refused again and again a short while ago. Resting {max(1, round(left / 60))} min before asking anything. Ctrl+C stops.")
+        left = self.store.manners().get("until", 0) - time.time()
+        if 0 < left <= max(REST, *REFUSED_WAITS):  # more than that, and the computer's clock was changed
+            self.ui.say(f"YouTube refused a short while ago. Resting {max(1, round(left / 60))} min before asking anything. Ctrl+C stops.")
             self.pause(left, "youtube_refusing")
+
+    def refused(self, wait: float) -> None:
+        """Written down before the wait, so stopping yt2md and starting it again does not make it knock sooner."""
+        self.slower = min(self.slower * SLOWER, SLOWEST)
+        self.store.note_manners(refused=time.time(), until=time.time() + wait, slower=self.slower)
+
+    def keep_distance(self, video: dict) -> None:
+        """The pause from one video to the next also counts from one run to the next."""
+        gap = random.uniform(*self.youtube.pause()) * self.slower
+        left = self.store.manners().get("last", 0) + gap - time.time()
+        if 0 < left <= gap:
+            self.doing(video, "short pause, so YouTube stays friendly")
+            self.pause(left)
 
     def call(self, work, *args):
         """Runs `work` beside the screen, so the clock moves and Ctrl+C is heard."""
@@ -229,7 +246,7 @@ class Engine:
 
         pace = self.pace = Pace(len(queue))
         self.run = run
-        code, missing, stuck, failures, refused = OK, 0, False, deque(maxlen=SAME_FAILURES), 0
+        code, missing, stuck, failures, refused, asked = OK, 0, False, deque(maxlen=SAME_FAILURES), 0, False
         self.ui.begin(run, len(queue), pace)
         try:
             self.rest()
@@ -238,17 +255,25 @@ class Engine:
                 if self.stop.pressed:
                     raise Interrupted
                 video = queue[i]
+                saved = self.store.load_raw(video["id"])
+                fetched_before = saved is not None and saved.get("lang") == self.lang
+                if not fetched_before and not asked:
+                    asked = True
+                    self.keep_distance(video)
                 pace.start()
-                fetched_before = self.store.load_raw(video["id"]) is not None
                 result, reason = store.FAILED, None
                 try:
-                    raw = self.fetch(video)
+                    try:
+                        raw = self.fetch(video)
+                    finally:
+                        if not fetched_before:
+                            self.store.note_manners(last=time.time())
                     result = store.FETCHED
                     refused = 0
                 except Blocked as error:
                     log.info("refused at %s: %s", video["id"], error)
                     if refused == len(REFUSED_WAITS):
-                        self.store.give_up()
+                        self.refused(REST)
                         code = BLOCKED
                         break
                     if not self.settle(run, shared, everything=True):  # what is done is safe before a long wait
@@ -256,7 +281,7 @@ class Engine:
                         break
                     # YouTube itself speaks of an hour when there were too many requests.
                     refused = len(REFUSED_WAITS) if "up to an hour" in str(error) else refused + 1
-                    self.slower = min(self.slower * SLOWER, SLOWEST)
+                    self.refused(REFUSED_WAITS[refused - 1])
                     self.youtube.renew()
                     self.pause(REFUSED_WAITS[refused - 1], "youtube_refusing")
                     self.ui.say("Going on, more slowly from now on.")
@@ -279,7 +304,7 @@ class Engine:
                 video.update(status=result, reason=reason, tried=time.time())
                 if result == store.FETCHED:
                     video.update(title=raw["title"] or video.get("title"), reason=None, captions=raw["captions"]["kind"],
-                                 source=raw["captions"]["source"])
+                                 language=raw["captions"]["language"], source=raw["captions"]["source"])
                     shared.add(describe(raw))
                 else:
                     missing += 1
@@ -401,8 +426,17 @@ def write_video(run: dict, video: dict, raw: dict, shared: set[str]) -> None:
     video.update(status=store.SAVED, hash=store.fingerprint(content))
 
 
+def set_aside(run: dict, video: dict) -> None:
+    """A file that stays where it is while its video gets another one. It is still known, by its full path."""
+    if video["status"] == store.SAVED and video.get("file"):
+        video.setdefault("earlier", []).append({"file": str(Path(run["folder"]) / video["file"]), "language": video.get("language")})
+
+
 def move(run: dict, folder: Path) -> None:
     """To another folder: files are written there from saved data, the old ones stay."""
+    if str(folder) != run["folder"]:
+        for video in run["videos"].values():
+            set_aside(run, video)
     run["folder"] = str(folder)
     for video in run["videos"].values():
         if video["status"] == store.SAVED:

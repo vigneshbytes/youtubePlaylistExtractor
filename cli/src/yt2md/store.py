@@ -46,8 +46,19 @@ class Store:
 
     # --- one yt2md at a time ---
 
-    def lock(self) -> None:
-        """Held by the system, so a crash releases it."""
+    def lock(self, patience: float = 0) -> None:
+        """Held by the system, so a crash releases it. `yt2md status` takes it for a moment, to see whether it is
+        free, so whoever wants to work tries a little longer before saying that somebody else does."""
+        end = time.monotonic() + patience
+        while True:
+            try:
+                return self._lock_now()
+            except Busy:
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(0.05)
+
+    def _lock_now(self) -> None:
         self.prepare()
         file = open(self.home / "lock", "a+")
         try:
@@ -95,17 +106,20 @@ class Store:
         except (OSError, ValueError):
             return {"doing": "starting"}
 
-    # --- when YouTube refused for good ---
+    # --- how YouTube took the last questions: for the next run, which may start a second later ---
 
-    def give_up(self) -> None:
-        self.prepare()
-        write_file(self.home / "refused", str(int(time.time())))
-
-    def gave_up(self) -> float:
+    def manners(self) -> dict[str, float]:
+        """`last`: when a video was last asked for. `refused`: when YouTube last refused. `until`: ask nothing
+        before then. `slower`: what the pauses were multiplied by."""
         try:
-            return float((self.home / "refused").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return 0.0
+            told = json.loads((self.home / "youtube.json").read_text(encoding="utf-8"))
+            return {str(k): float(v) for k, v in told.items()}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {}
+
+    def note_manners(self, **new: float) -> None:
+        self.prepare()
+        write_file(self.home / "youtube.json", json.dumps({**self.manners(), **new}))
 
     # --- runs ---
 

@@ -43,7 +43,7 @@ def test_reasons_waits_and_results():
     for wait in ui.WAITS:
         assert f"`{wait}`" in REFERENCE, wait
     from yt2md import store
-    from yt2md.commands import SURFSENSE
+    from yt2md.sources import SURFSENSE
     assert set(re.findall(r"`yt2md surfsense ([a-z]+)", MANUAL)) | {"organize"} == set(SURFSENSE)
     for result in (store.SAVED, store.SKIPPED, store.LISTED, store.LATER, store.FAILED, "to_do"):
         assert f"`{result}`" in REFERENCE, result

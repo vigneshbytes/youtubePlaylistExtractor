@@ -79,7 +79,7 @@ class Desk:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
-            do_GET = do_POST = do_DELETE = answer
+            do_GET = do_POST = do_PATCH = do_DELETE = answer
 
             def log_message(self, *_):
                 pass
@@ -126,6 +126,23 @@ class Desk:
                 raise Refuse(409, f"a folder named {told['name']!r} is already there")
             number = db.execute("INSERT INTO folders (workspace_id, root_id, parent_id, name, name_key) VALUES (?, ?, ?, ?, ?)", (space, space, parent, told["name"].strip(), key(told["name"]))).lastrowid
             return {"id": number, "parent_id": parent, "name": told["name"].strip()}
+        if method == "PATCH" and (one := re.fullmatch(r"folders/(\d+)", rest)):
+            told, number = json.loads(body), int(one[1])
+            row = db.execute("SELECT * FROM folders WHERE id = ? AND workspace_id = ?", (number, space)).fetchone()
+            if not row:
+                raise Refuse(404, "folder not found")
+            if row["parent_id"] is None:
+                raise Refuse(409, "a root's own folder cannot be renamed or moved")
+            parent, name = told.get("parent_id") or row["parent_id"], told.get("name") or row["name"]
+            if parent != row["parent_id"]:
+                if number in self.above(db, parent):
+                    raise Refuse(400, "a folder cannot move into itself")
+                if self.depth(db, parent) + 1 + self.height(db, number) > 8:
+                    raise Refuse(400, "folders go at most 8 levels deep")
+            if db.execute("SELECT 1 FROM folders WHERE parent_id = ? AND name_key = ? AND id != ?", (parent, key(name), number)).fetchone():
+                raise Refuse(409, f"a folder named {name!r} is already there")
+            db.execute("UPDATE folders SET parent_id = ?, name = ?, name_key = ? WHERE id = ?", (parent, name, key(name), number))
+            return {"id": number, "parent_id": parent, "name": name}
         if (method, rest) == ("GET", "documents"):
             asked = {k: int(v[0]) for k, v in parse_qs(url.query).items()}
             rows = [dict(r) for r in db.execute("SELECT id, title, status, error_message, folder_id FROM documents WHERE workspace_id = ? AND folder_id = ? ORDER BY id DESC LIMIT ? OFFSET ?",
@@ -151,11 +168,18 @@ class Desk:
         raise Refuse(404, "Not Found")
 
     @staticmethod
-    def depth(db, folder):
-        levels = 0
-        while (above := db.execute("SELECT parent_id FROM folders WHERE id = ?", (folder,)).fetchone()["parent_id"]) is not None:
-            folder, levels = above, levels + 1
-        return levels
+    def above(db, folder):
+        """The folder itself and those it is in."""
+        result = [folder]
+        while (parent := db.execute("SELECT parent_id FROM folders WHERE id = ?", (result[-1],)).fetchone()["parent_id"]) is not None:
+            result.append(parent)
+        return result
+
+    def depth(self, db, folder):
+        return len(self.above(db, folder)) - 1
+
+    def height(self, db, folder):
+        return max((1 + self.height(db, r["id"]) for r in db.execute("SELECT id FROM folders WHERE parent_id = ?", (folder,)).fetchall()), default=0)
 
     def upload(self, db, space, body, kind):
         edge = kind.split("boundary=")[1].encode()
@@ -207,20 +231,18 @@ class Real:
         return db
 
     def add_workspace(self, name):
-        import urllib.request
-        request = urllib.request.Request((self.data / "api-url").read_text() + "/workspaces", data=json.dumps({"name": name}).encode(), headers={"Content-Type": "application/json"})
-        number = json.loads(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).read())["id"]
-        return number
+        from yt2md import surfsense
+        return surfsense.Service(surfsense.place(self.data)).new_workspace(name).id
 
     def read(self, db=None):
         Desk.read(self, db)
 
 
-if __name__ == "__main__":  # a stand-in that runs by itself, until the file "close" appears in its folder
+if __name__ == "__main__":  # a stand-in that runs by itself, and is closed while there is a file "close" in its folder
     import sys
     import time
     desk = Desk(Path(sys.argv[1]))
-    print("open", flush=True)
-    while not (desk.data / "close").exists():
+    while True:
         time.sleep(0.5)
-    desk.close()
+        if bool(desk.server) == (desk.data / "close").exists():
+            desk.close() if desk.server else desk.open()

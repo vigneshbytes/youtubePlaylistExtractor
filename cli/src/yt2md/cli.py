@@ -1,6 +1,7 @@
 """The command line: what the user asked for, the questions, and the exit code."""
 
 import argparse
+import contextlib
 import logging
 import os
 import re
@@ -16,11 +17,12 @@ from yt2md.commands import Commands
 from yt2md.problems import Problem
 from yt2md.youtube import Blocked, NetworkProblem, NoPlaylist, YouTube
 
-COMMANDS = ("check", "resume", "status", "files", "move", "organize", "remember", "forget", "surfsense", "guide", "rebuild", "doctor", "update", "uninstall")
+COMMANDS = ("check", "resume", "status", "files", "move", "rename", "organize", "remember", "forget", "surfsense", "guide", "rebuild", "doctor", "update", "uninstall")
 # Options that belong to some commands only, so a mistake is said and not silently ignored. "" is saving.
 ONLY = {"file": ("", "check", "organize", "surfsense"), "folder": ("", "surfsense"), "to": ("move", "surfsense"), "surfsense": ("",), "workspace": ("", "surfsense"),
-        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "out": ("", "move", "organize"), "lang": ("", "resume"), "limit": ("", "resume", "surfsense")}
+        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "phrase": ("surfsense",), "out": ("", "move", "organize"), "lang": ("", "resume"), "limit": ("", "resume", "surfsense")}
 MANY = 200
+LOGS = 30  # saving runs whose logs are kept
 log = logging.getLogger("yt2md")
 
 HELP = """\
@@ -33,12 +35,16 @@ Saves YouTube playlists and videos as clean Markdown files, files them in folder
   yt2md resume [RUN]                 continues an unfinished run
   yt2md files [ITEM ...]             lists the saved files
   yt2md move ITEM ... --to "A/B"     files saved files in a folder, made when needed
+  yt2md rename FOLDER "NAME"         gives a folder another name
   yt2md organize PLAN.json           does many moves at once
   yt2md remember [NAME "FOLDER"]     gives a folder a name; surfsense, workspace and out are special
   yt2md forget NAME                  forgets it
   yt2md surfsense                    what SurfSense holds, and whether it is open
-    find, tree, search "WORDS", read NUMBER                       look
-    mkdir "A/B", add ITEM ..., move NUMBER ..., organize PLAN     change, --to "A/B"
+    find, tree, search "WORDS", read NUMBER            look
+    workspace "NAME"                                   makes a workspace
+    mkdir "A/B" ..., rename "A/B" "NAME"               makes and renames folders
+    add ITEM ..., move NUMBER-OR-FOLDER ... --to "A/B" adds files, moves sources and whole folders
+    organize PLAN.json                                 all of that at once
   yt2md guide                        the instructions for an AI assistant
   yt2md rebuild FOLDER, doctor, update, uninstall
 
@@ -62,6 +68,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--to", metavar='"A/B"', help="for move and add: the folder, made when needed")
     p.add_argument("--wait", action="store_true", help="for adding to SurfSense: until it has read the files")
     p.add_argument("--again", action="store_true", help="for adding to SurfSense: also files it already holds in another folder")
+    p.add_argument("--phrase", action="store_true", help="for surfsense search: the words exactly in this order")
     p.add_argument("--file", metavar="FILE", help="read the text, or the plan, from this file")
     p.add_argument("--offline", action="store_true", help="for check: only looks at the form of the links")
     p.add_argument("--lang", metavar="CODE", help="another caption language, such as hi, if the video has it")
@@ -108,10 +115,10 @@ class App(Commands):
             raise Problem(2, f'"yt2md {name}" takes nothing after it.')
         if name in ("status", "guide"):  # these never wait for anything, not even for the log
             return self.status() if name == "status" else self.do_guide()
-        self.start_log()
-        if name in ("check", "files", "surfsense"):
+        self.start_log(name)
+        if name in ("check", "files", "remember", "forget", "surfsense"):  # these work while something is being saved
             return getattr(self, f"do_{name}")(rest)
-        if name in ("move", "organize", "remember", "forget"):
+        if name in ("move", "rename", "organize"):
             with self.alone():
                 return getattr(self, f"do_{name}")(rest)
         if name == "doctor":
@@ -168,16 +175,29 @@ class App(Commands):
         except Problem as problem:
             self.ui.warn(f"{problem} The files are saved all the same, and can be added later.")
 
-    def start_log(self) -> None:
+    def start_log(self, name: str) -> None:
+        """Each saving run has a log of its own. All other commands share one: there can be hundreds of them while
+        a playlist is being saved, and they must neither delete its log nor stumble over it."""
         folder = self.home / "logs"
+        saving = name in ("", "resume")
+        handler: logging.Handler
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            for old in sorted(folder.glob("run-*.log"))[:-19]:
-                old.unlink(missing_ok=True)
-            self.log_file = folder / time.strftime(f"run-%Y%m%d-%H%M%S-{os.getpid()}.log")
+            if saving:
+                for old in sorted(folder.glob("run-*.log"))[:1 - LOGS]:
+                    with contextlib.suppress(OSError):  # Windows keeps a file that is still open
+                        old.unlink(missing_ok=True)
+                self.log_file = folder / time.strftime(f"run-%Y%m%d-%H%M%S-{os.getpid()}.log")
+            else:
+                self.log_file = folder / "commands.log"
+                with contextlib.suppress(OSError):
+                    if self.log_file.stat().st_size > 1e6:
+                        os.replace(self.log_file, folder / "commands.old.log")
             handler = logging.FileHandler(self.log_file, encoding="utf-8")
         except OSError as error:
-            raise Problem(5, f"yt2md cannot write to its own folder, {paths.short(self.home)}: {error.strerror or error}.") from error
+            if saving:
+                raise Problem(5, f"yt2md cannot write to its own folder, {paths.short(self.home)}: {error.strerror or error}.") from error
+            self.log_file, handler = None, logging.NullHandler()
         handler.setFormatter(Private("%(asctime)s %(message)s"))
         log.handlers[:] = [handler]
         log.setLevel(logging.DEBUG)
@@ -187,7 +207,10 @@ class App(Commands):
             shown.setFormatter(Private("%(message)s"))
             shown.setLevel(logging.INFO)
             log.addHandler(shown)
-        log.info("yt2md %s, %s, %s", __version__, system.versions(), {k: v for k, v in system.specs().items() if k != "yt2md"})
+        if saving:
+            log.info("yt2md %s, %s, %s", __version__, system.versions(), {k: v for k, v in system.specs().items() if k != "yt2md"})
+        else:
+            log.info("yt2md %s %s", __version__, name)
 
     def alone(self):
         return _Alone(self.store)
@@ -363,7 +386,7 @@ class App(Commands):
             worker.rest()
             return worker.patiently(work, youtube)
         except Blocked:
-            self.store.give_up()
+            worker.refused(engine.REST)
             raise Problem(4, "YouTube is refusing requests from your connection right now. Try again in a few hours.") from None
         except NoPlaylist:
             raise Problem(2, "YouTube would not open this playlist. It may be private, deleted or mistyped.") from None
@@ -451,6 +474,7 @@ class App(Commands):
             # In another language than before: a new file for each, and the old ones stay.
             for video in run["videos"].values():
                 if video["status"] in (store.SAVED, store.FETCHED):
+                    engine.set_aside(run, video)
                     video["status"] = store.WAITING
                     video.pop("file", None)
         queue = store.to_do(run, skipped=a.retry_skipped)
@@ -492,7 +516,7 @@ class App(Commands):
         return code
 
     def also_into_surfsense(self, run: dict) -> int:
-        files = [f for f in saved.everything(self.store) if f.run["run"] == run["run"]]
+        files = [f for f in saved.everything(self.store) if f.run["run"] == run["run"] and not f.earlier]
         if not files:
             return 0
         try:
@@ -608,9 +632,10 @@ class _Alone:
 
     def __enter__(self):
         try:
-            self.files.lock()
+            self.files.lock(patience=1)
         except store.Busy:
-            raise Problem(5, "yt2md is already working in another window. One at a time keeps YouTube friendly.") from None
+            raise Problem(5, "yt2md is already working in another window. One at a time keeps YouTube friendly. Looking, checking links and everything "
+                             "with SurfSense works meanwhile.", "busy", [("See what it is doing", "yt2md status --json")]) from None
         except OSError as error:
             raise Problem(5, f"yt2md cannot write to its own folder: {error.strerror or error}.") from None
 

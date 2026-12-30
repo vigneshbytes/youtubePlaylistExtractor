@@ -2,9 +2,9 @@
 
 Two ways in, as SurfSense 2.4.0 offers them. Its local service, whose address it writes to the file
 `api-url` "for tools outside the app" while it is open: everything that changes something goes there.
-And its database, read-only, for looking, also while SurfSense is closed. Nothing is ever written into
-its folders."""
+And its database, read-only, for looking, also while SurfSense is closed."""
 
+import difflib
 import hashlib
 import json
 import logging
@@ -28,6 +28,7 @@ log = logging.getLogger("yt2md")
 DATABASE, ADDRESS, MOVED = "surfsense.db", "api-url", "storage-location.json"
 DEEPEST = 8  # levels of folders
 AT_ONCE = 10  # files in one upload
+MARKS = ".,:;!?\u0964\u0965\u3002\u3001\uff0c\uff1f\uff01\u00bf\u00a1()[]{}\u201c\u201d\u2018\u2019\u00ab\u00bb'\""
 
 FIND = """\
 How to find SurfSense's data folder
@@ -170,9 +171,13 @@ class Shelf:
     def __init__(self, where: Place) -> None:
         self.place = where
         file = where.data / DATABASE
-        # While SurfSense is open, what is new is in a second file beside the database. When there is none, it is
-        # closed, and saying so keeps SQLite from making helper files of its own in SurfSense's folder.
-        closed = not file.with_name(DATABASE + "-wal").exists()
+        # While SurfSense is open, what is new is in a second file beside the database. When there is none, or an empty
+        # one, all is in the database, and saying so keeps SQLite from making a helper file in SurfSense's folder.
+        # When SurfSense was closed without tidying up, SQLite does need its helper, surfsense.db-shm.
+        try:
+            closed = not (where.fixed / ADDRESS).exists() and not file.with_name(DATABASE + "-wal").stat().st_size
+        except OSError:
+            closed = True
         self.db = self._open(f"{file.as_uri()}?mode=ro{'&immutable=1' if closed else ''}")
 
     @staticmethod
@@ -271,23 +276,32 @@ def original(where: Place, workspace: int, source: int) -> Path | None:
     return files[0] if len(files) == 1 else None
 
 
-def search(books: Shelf | Copies, workspace: Workspace, words: str, *, below: str = "", most: int = 20) -> list[dict]:
-    """Sources that hold every word, the best first, each with the place where it says so. "In quotes" is one phrase."""
-    terms = [key(a or b) for a, b in re.findall(r'"([^"]+)"|(\S+)', words)]
+def words_of(said: str) -> list[str]:
+    """What to look for. "In quotes" is one phrase; the marks around words, as in a question, say nothing."""
+    terms = [key(phrase) if phrase else key(word).strip(MARKS) for phrase, word in re.findall(r'"([^"]+)"|(\S+)', said)]
+    return list(dict.fromkeys(t for t in terms if t))
+
+
+def search(books: Shelf | Copies, workspace: Workspace, terms: list[str], *, below: str = "", most: int = 20) -> tuple[list[dict], dict[str, int]]:
+    """Sources that hold every word, the best first, each with the place where it says so. And for each word, how
+    many sources hold it, so that the next try is no guess."""
     inside = key("/".join(split(below)))
     sources = {s.id: s for s in workspace.sources if not inside or key(s.path) == inside or key(s.path).startswith(inside + "/")}
-    hits = []
+    hits, found = [], dict.fromkeys(terms, 0)
     for number, text in books.texts(workspace.id):
         source = sources.get(number)
         if not source or not terms:
             continue
         title, low = key(source.title), key(text)
-        if not all(t in low or t in title for t in terms):
+        here = [t for t in terms if t in low or t in title]
+        for t in here:
+            found[t] += 1
+        if len(here) < len(terms):
             continue
         times = sum(low.count(t) for t in terms)
         hits.append({"id": number, "title": source.title, "folder": source.path, "times": times, "in_title": sum(t in title for t in terms), "excerpt": _excerpt(text, low, terms)})
     hits.sort(key=lambda h: (-h["in_title"], -h["times"], h["id"]))
-    return hits[:most]
+    return hits[:most], found
 
 
 def _excerpt(text: str, low: str, terms: list[str]) -> str:
@@ -301,6 +315,111 @@ def _excerpt(text: str, low: str, terms: list[str]) -> str:
     start = max(0, best - 60)
     cut = " ".join(text[start:start + 300].split())
     return ("… " if start else "") + cut + (" …" if start + 300 < len(text) else "")
+
+
+# --- changing: tried on paper first --------------------------------------------------------
+
+@dataclass
+class Step:
+    what: str  # "make", or "put" for moving and renaming
+    folder: int
+    parent: int
+    name: str
+
+
+class Draft:
+    """The folders of a workspace, to try changes on before SurfSense hears of them, by its own rules. So a plan with
+    a mistake in it changes nothing. Folders that are still to be made have numbers below zero."""
+
+    def __init__(self, known: Workspace) -> None:
+        self.known = known
+        self.folders = {f.id: Folder(f.id, f.parent, f.name) for f in known.folders.values()}
+        self.top = next(f.id for f in known.folders.values() if f.parent is None)
+        self.steps: list[Step] = []
+        self.real: dict[int, int] = {}  # the numbers SurfSense gave to the new ones
+
+    def path(self, number: int) -> str:
+        folder = self.folders[number]
+        return "" if folder.parent is None else "/".join(p for p in (self.path(folder.parent), folder.name) if p)
+
+    def child(self, parent: int, name: str) -> Folder | None:
+        return next((f for f in self.folders.values() if f.parent == parent and key(f.name) == key(name)), None)
+
+    def find(self, path: str) -> Folder:
+        """A folder that is there. Paths always mean the folders as they were before any change."""
+        if found := self.known.folder(path):
+            return found
+        near = difflib.get_close_matches(key("/".join(split(path))), {key(f.path): f.path for f in self.known.folders.values() if f.path}, 3, 0.6)
+        near = [f.path for n in near for f in self.known.folders.values() if key(f.path) == n]
+        raise Problem(2, f'There is no folder "{path}" in SurfSense.' + (" Did you mean " + " or ".join(f'"{n}"' for n in near) + "?" if near else ""), "not_found",
+                      [("See the folders", "yt2md surfsense tree")])
+
+    def ensure(self, path: str) -> int:
+        """The folder at this path. What is missing of it is planned."""
+        parts, here = split(path), self.top
+        if len(parts) > DEEPEST:
+            raise too_deep(path, len(parts))
+        for name in parts:
+            found = self.child(here, name)
+            if not found:
+                number = min(0, *self.folders) - 1
+                found = self.folders[number] = Folder(number, here, name)
+                self.steps.append(Step("make", number, here, name))
+            here = found.id
+        return here
+
+    def put(self, number: int, parent: int, name: str | None = None) -> bool:
+        """Another place or name for a folder, with everything in it. False when that is how it is already."""
+        folder = self.folders[number]
+        name = name or folder.name
+        if folder.parent is None:
+            raise Problem(2, "The Library itself cannot be moved or renamed. Name a folder in it.", "input")
+        if (parent, name) == (folder.parent, folder.name):
+            return False
+        if parent in self.below(number):
+            raise Problem(2, f'"{self.path(number)}" cannot be moved into itself.', "into_itself")
+        twin = self.child(parent, name)
+        if twin and twin.id != number:
+            raise Problem(2, f'"{self.path(parent) or "Library"}" already has a folder "{twin.name}". Rename one of them, or move what is in it.', "name_taken",
+                          [("Rename it", f'yt2md surfsense rename "{self.path(number)}" "NEW NAME"')])
+        deepest = max(self.depth(n) for n in self.below(number)) - self.depth(number) + self.depth(parent) + 1
+        if deepest > DEEPEST:
+            raise too_deep(f"{self.path(parent)}/{name}", deepest)
+        folder.parent, folder.name = parent, name
+        self.steps.append(Step("put", number, parent, name))
+        return True
+
+    def below(self, number: int) -> set[int]:
+        """The folder and all that is in it."""
+        result, new = set(), {number}
+        while new:
+            result |= new
+            new = {f.id for f in self.folders.values() if f.parent in new} - result
+        return result
+
+    def depth(self, number: int) -> int:
+        levels = 0
+        while (parent := self.folders[number].parent) is not None:
+            number, levels = parent, levels + 1
+        return levels
+
+    def carry_out(self, service: "Service") -> Iterator[Step]:
+        """Now for real, in the same order. Gives each step once it is done."""
+        base = f"/workspaces/{self.known.id}/folders"
+        for step in self.steps:
+            parent = self.real.get(step.parent, step.parent)
+            if step.what == "make":
+                self.real[step.folder] = service.call("POST", base, {"name": step.name, "parent_id": parent})["id"]
+            else:
+                service.call("PATCH", f"{base}/{self.number(step.folder)}", {"name": step.name, "parent_id": parent})
+            yield step
+
+    def number(self, folder: int) -> int:
+        return self.real.get(folder, folder)
+
+
+def too_deep(path: str, levels: int) -> Problem:
+    return Problem(2, f"SurfSense's folders go {DEEPEST} levels deep, and {path} has {levels}.", "too_deep")
 
 
 # --- changing: the local service -----------------------------------------------------------
@@ -357,22 +476,12 @@ class Service:
         told = self.call("GET", f"/workspaces/{workspace}/folders")
         return Workspace(workspace, "", {f["id"]: Folder(f["id"], f["parent_id"], f["name"]) for f in told}).arrange()
 
-    def ensure(self, workspace: int, path: str) -> tuple[Folder, list[str]]:
-        """The folder at this path, and the paths of those that had to be made."""
-        parts, made = split(path), []
-        if len(parts) > DEEPEST:
-            raise Problem(2, f"SurfSense's folders go {DEEPEST} levels deep, and {path} has {len(parts)}.", "too_deep")
-        known = self.folders(workspace)
-        folder = known.folder("")
-        for depth in range(1, len(parts) + 1):
-            here = "/".join(parts[:depth])
-            if found := known.folder(here):
-                folder = found
-                continue
-            new = self.call("POST", f"/workspaces/{workspace}/folders", {"name": parts[depth - 1], "parent_id": folder.id})
-            folder = known.folders[new["id"]] = Folder(new["id"], new["parent_id"], new["name"], "/".join(p for p in (folder.path, new["name"]) if p))
-            made.append(folder.path)
-        return folder, made
+    def new_workspace(self, name: str) -> Workspace:
+        made = self.call("POST", "/workspaces", {"name": name})
+        end = time.monotonic() + 10  # SurfSense answers a moment before it has saved it
+        while made["id"] not in [w.id for w in self.workspaces()] and time.monotonic() < end:
+            time.sleep(0.05)
+        return Workspace(made["id"], made["name"])
 
     def upload(self, workspace: int, folder: int, files: list[Path]) -> dict:
         """{created, duplicates, rejected}, as SurfSense tells it."""

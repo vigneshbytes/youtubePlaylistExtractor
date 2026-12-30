@@ -110,7 +110,7 @@ wget -qO- https://vigneshbytes.github.io/youtubePlaylistExtractor/install.sh | s
   Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two
 
   ✓ Windows 11, AMD64, 8 cores, 16 GB memory, 120 GB free
-  ✓ yt2md 0.3.0 on Python 3.13.18
+  ✓ yt2md 0.4.0 on Python 3.13.18
   ✓ yt-dlp                  2026.12.12
   ✓ youtube-transcript-api  1.2.6
   ✓ Rich                    15.0.0
@@ -168,6 +168,8 @@ From then on, just say what you want. For example:
 - "Here are my notes. Save every YouTube link in them, and tell me which ones are broken."
 - "Put weeks 1 to 4 of that playlist into folders for each week."
 - "Look at what I have in SurfSense, then file the new lectures where they belong."
+- "Make a workspace for my statistics course, with a folder for each week, and put these playlists into it."
+- "My SurfSense folders are a mess. Suggest a better order, then rearrange them."
 
 To never have to say it again, put the sentence in the file your assistant always reads, such as `CLAUDE.md`.
 
@@ -184,6 +186,7 @@ To never have to say it again, put the sentence in the file your assistant alway
 | See what is running, and what is missing | `yt2md status` |
 | See every file I saved | `yt2md files` |
 | File some of them in a folder | `yt2md move "TITLE" "TITLE" --to "Week 2"` |
+| Give a folder another name | `yt2md rename "FOLDER" "Week 02"` |
 | Give a folder a name | `yt2md remember study "D:\Study"`, then `--out study` |
 | Save there from now on | `yt2md remember out "D:\Study"` |
 | Try only the first 5 videos | `yt2md "LINK" --limit 5` |
@@ -195,7 +198,8 @@ To never have to say it again, put the sentence in the file your assistant alway
 
 ### With SurfSense
 
-yt2md can look into SurfSense's **Sources**, make folders there, add files and move sources. It finds SurfSense by itself in most cases:
+yt2md makes **workspaces** and **folder structures** in SurfSense, puts files into them, and **rearranges** the sources and folders that are there.
+It also looks, searches and reads. It finds SurfSense by itself in most cases:
 
 | I want to | Type | SurfSense must be open |
 |---|---|---|
@@ -203,10 +207,17 @@ yt2md can look into SurfSense's **Sources**, make folders there, add files and m
 | See its folders and sources | `yt2md surfsense tree` | |
 | Search in all sources | `yt2md surfsense search "neural network"` | |
 | Read a source | `yt2md surfsense read 12` | |
-| Make folders | `yt2md surfsense mkdir "Maths/Week 1"` | Yes |
+| Make a workspace | `yt2md surfsense workspace "Maths 2026"` | Yes |
+| Make folders, also in folders | `yt2md surfsense mkdir "Maths/Week 1" "Maths/Week 2"` | Yes |
 | Add files, or a whole folder | `yt2md surfsense add "FILE OR FOLDER" --to "Maths/Week 1"` | Yes |
-| Move sources | `yt2md surfsense move 12 15 --to "Maths/Week 1"` | Yes |
+| Move sources, by their numbers | `yt2md surfsense move 12 15 --to "Maths/Week 1"` | Yes |
+| Move a folder with everything in it | `yt2md surfsense move "Maths/Old" --to "Archive"` | Yes |
+| Rename a folder | `yt2md surfsense rename "Maths/Week 1" "Week 01"` | Yes |
+| Do many of these at once, from a plan | `yt2md surfsense organize PLAN.json` | Yes |
 | Save and add in one go | `yt2md "LINK" --surfsense "Maths/Week 1"` | Yes |
+
+A **new workspace** shows up in SurfSense's window after you close and open SurfSense once. New folders and files show up by themselves.
+yt2md never deletes anything in SurfSense.
 
 **When it does not find SurfSense,** show it the data folder once:
 
@@ -285,11 +296,12 @@ output means. The same text is [here](cli/src/yt2md/guide.md). In short:
 | `yt2md resume [RUN]` | Continues an unfinished run, the newest by default. With none, tries failed videos again | Yes |
 | `yt2md status` | What is running right now, also from another window. Then every run, its number and progress, and the videos that could not be saved | No |
 | `yt2md files [ITEM ...]` | Lists saved files, and where SurfSense has them | No |
-| `yt2md move ITEM ... --to "A/B"` | Files saved files in a folder, which is made next to them, or in `--out` | No |
-| `yt2md organize PLAN.json` | The same for many: `{"Maths/Week 1": ["VIDEO CODE", "TITLE"], "Maths/Week 2": ["r3"]}`. Nothing is moved when one item is wrong | No |
+| `yt2md move ITEM ... --to "A/B"` | Files saved files in a folder, which is made next to them, or in `--out`. A folder is moved with the folders in it, as far as they hold `.md` files, and a playlist goes on in the new place | No |
+| `yt2md rename FOLDER "NAME"` | Another name for a folder on the computer. Files keep the title of their video | No |
+| `yt2md organize PLAN.json` | Many moves at once: `{"Maths/Week 1": ["VIDEO CODE", "TITLE"], "Maths/Week 2": ["r3"], "Maths/Week 3": []}`. Nothing is moved when one item is wrong | No |
 | `yt2md remember [NAME VALUE]` | Remembers a folder by a name. `surfsense`, `workspace` and `out` have a meaning. Without anything, lists them | No |
 | `yt2md forget NAME` | Forgets a name | No |
-| `yt2md surfsense ...` | See [With SurfSense](#with-surfsense). Also `find`, and `organize PLAN.json` for files to add and numbers of sources to move | No |
+| `yt2md surfsense ...` | See [With SurfSense](#with-surfsense). Also `find`. In a plan for `organize`, an item can be a file to add, the number of a source, or `"surfsense:A/B"` for a folder that is there. Nothing changes when one item is wrong | No |
 | `yt2md guide` | Prints the instructions for an AI assistant | No |
 | `yt2md rebuild FOLDER` | Writes the `.md` files again from saved data. Changes files | No |
 | `yt2md doctor` | Checks and repairs the installation | No |
@@ -304,11 +316,12 @@ An `ITEM` is a file, a folder, a run such as `r3`, a video's code or link, or a 
 |---|---|---|
 | `--out FOLDER` | Downloads | Where the playlist's folder is created: a path, a remembered name such as `study`, or a folder in it, such as `study/2026`. For a playlist saved before in another place, its files are written again here from saved data, the old ones stay, and yt2md goes on in the new folder |
 | `--folder "A/B"` | the playlist's name | Folders to save into, in `--out`. For `surfsense tree` and `search`: look only in there |
-| `--to "A/B"` | | For `move` and `surfsense add` and `move`: the folder, made when needed |
+| `--to "A/B"` | | For `move` and `surfsense add` and `move`: the folder, made when needed. In SurfSense, `"/"` is the top |
 | `--surfsense "A/B"` | off | After saving, puts the files into this folder in SurfSense |
 | `--workspace NUMBER` | the remembered or only one | The workspace in SurfSense, by number or name |
 | `--wait` | off | When adding to SurfSense: until it has read the files |
 | `--again` | off | When adding to SurfSense: also files it already has in another folder |
+| `--phrase` | off | For `surfsense search`: the words exactly in this order |
 | `--file FILE` | | Reads the text or the plan from a file. `-` in place of a text reads what is piped in |
 | `--offline` | off | For `check`: looks only at the form of the links |
 | `--lang CODE` | spoken language | Another caption language, such as `hi`, if the video has it. For videos saved before, it makes a second file |
@@ -346,7 +359,7 @@ Watch Later, Liked videos, private playlists, other websites.
 
 ```json
 {"event": "start", "run": "r12", "title": "Mathematics for Data Science 1", "total": 87, "to_do": 87, "folder": "C:\\Users\\me\\Downloads\\Mathematics for Data Science 1", "seconds_estimate": 2175}
-{"event": "video", "number": 1, "id": "F9BZ5JsnjYM", "title": "W1_L0: ...", "result": "saved", "captions": "person", "source": "yt-dlp", "file": "W1_L0： ....md", "done": 1, "to_do": 87, "percent": 1, "seconds_left": 2150}
+{"event": "video", "number": 1, "id": "F9BZ5JsnjYM", "title": "W1_L0: ...", "result": "saved", "captions": "person", "source": "yt-dlp", "file": "W1_L0\uff1a ....md", "done": 1, "to_do": 87, "percent": 1, "seconds_left": 2150}
 {"event": "video", "number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only", "done": 4, "to_do": 87, "percent": 4, "seconds_left": 2075}
 {"event": "wait", "reason": "youtube_refusing", "seconds": 600}
 {"event": "alive", "doing": "waiting", "seconds_left": 540}
@@ -377,7 +390,8 @@ Watch Later, Liked videos, private playlists, other websites.
   terminals know the command (null when yt2md was not set up by its installer).
 - **`rebuild`** gives `written`, `kept` (files the user edited) and `lost` (saved data is gone).
 
-Every command accepts `--json`, except `update` and `uninstall`.
+Every command accepts `--json`, except `update` and `uninstall`. The lines are plain ASCII: any other letter is written as `\u0917`, which every JSON
+reader turns back. A Windows PowerShell would break the letters themselves.
 
 ### How it works inside
 
@@ -400,7 +414,7 @@ another language for any other title. `--lang` always decides.
 
 **Asking YouTube:** one yt-dlp session for a whole run, with yt-dlp's own default settings and its `sleep`
 preset, which its authors made for many videos: 0.75 s between requests, 5 s before captions, and 10 to 20 s
-between videos. How often a failed request is repeated is yt-dlp's choice too. When an update of yt-dlp
+between videos. The pause also counts from one run to the next, so many small runs ask no faster than a big one. How often a failed request is repeated is yt-dlp's choice too. When an update of yt-dlp
 changes these, yt2md follows. For each video there are 3 requests: its page, its basic data, its captions.
 yt-dlp's requests that prepare a video's file for downloading are switched off.
 
@@ -409,8 +423,8 @@ yt-dlp's requests that prepare a video's file for downloading are switched off.
 | Problem | Reaction |
 |---|---|
 | One request fails | yt-dlp tries again, as it always does |
-| YouTube refuses | yt-dlp has no answer to this, so yt2md waits 10 minutes and goes on. If it is refused again before one more video is saved, it waits 30 minutes, then an hour. Then it stops with code 4. After every refusal the pauses between videos double, up to 80 to 160 s |
-| Started again within an hour after code 4 | Rests until the hour is over before it asks YouTube anything |
+| YouTube refuses | yt-dlp has no answer to this, so yt2md waits 10 minutes and goes on. If it is refused again before one more video is saved, it waits 30 minutes, then an hour. Then it stops with code 4. After every refusal the pauses between videos double, up to 80 to 160 s, also for runs in the 6 hours after it |
+| Stopped and started again while it waits, or within an hour after code 4 | Waits for the rest of that time before it asks YouTube anything |
 | Internet lost | Waits up to 30 minutes, then stops with code 5 |
 | Disk full or folder gone | Asks a person what to do; with `--yes` stops with code 5 |
 | The backup tool is refused | That video fails, the run goes on without the backup |
@@ -430,7 +444,9 @@ and stop with code 2: a link with both a video and a playlist, and more than 200
 writes to the file `api-url` in its data folder, "for tools outside the app". Everything that changes something goes there. Looking and searching
 reads its database, `surfsense.db`, read-only, which also works while it is closed. The texts in
 `data\workspaces\N\agent\threads\T\sources` and `agent\text` are copies it makes for its own agent, of ticked sources only: they are
-read when the database cannot be, and never written, because what is put there does not show up and is deleted. yt2md deletes nothing in SurfSense.
+read when the database cannot be, and never written, because what is put there does not show up and is deleted. yt2md deletes nothing in SurfSense,
+and writes nothing into its folders itself. (When SurfSense was closed without tidying up, SQLite, which reads the database, renews its helper file
+`surfsense.db-shm` there.) A plan is tried out completely on a copy of the folder list, with SurfSense's own rules, before the first change.
 A file it already has in another folder is not added a second time.
 
 **Where things are kept**
@@ -440,7 +456,7 @@ A file it already has in another folder is not added a second time.
 | Tool data | `%LOCALAPPDATA%\yt2md` | `~/.local/share/yt2md` |
 
 Inside: `runs/` (progress, and the folder you chose), `memory.json` (what you let it remember), `raw/` (one JSON file per video with what YouTube returned: captions with
-their times, and details), `logs/` (the last 20 runs), and the tool with its own Python. About
+their times, and details), `youtube.json` (when YouTube was last asked, and whether it refused), `logs/` (the last 30 saving runs, and `commands.log` for everything else), and the tool with its own Python. About
 200 MB in all. The variable `YT2MD_HOME` moves it to another, new folder. Nothing but `.md` files is put in the output folder.
 
 **Installing** gets [uv](https://docs.astral.sh/uv/) from GitHub into that folder, uv gets Python from
@@ -507,11 +523,13 @@ partly seen:
 
 - **Seen working** on a home connection in Windows 11: 41 videos one after another with version 0.2.0, without a refusal, with captions by a person;
   automatic captions and the backup tool, on one video each. With version 0.1.0 YouTube refused once, after 6 videos. yt2md waited 10 minutes and saved the rest.
-- **Not yet seen:** a second refusal in one run, and runs of hundreds of videos.
+- **Seen failing** there with version 0.3.0: a refusal at the fourth video, in runs started seconds after each other, and again after 10 minutes. Since
+  version 0.4.0 the pauses also hold from one run to the next. Whether that was the reason is not proven.
+- **Not yet seen:** saving going on after a second refusal, and runs of hundreds of videos.
 - **Not tried:** Smart App Control, and antivirus programs other than Windows Defender.
 
-**With SurfSense.** The commands were tested against the real local service and database of SurfSense 2.4.0, started from its source on Linux. Not yet against the
-installed app on Windows.
+**With SurfSense.** Finding it, making folders, adding, moving, searching and reading worked with the installed SurfSense 2.4.0 on Windows 11, with version 0.3.0. Making
+workspaces and moving and renaming whole folders is new in 0.4.0, and was tested against the real local service of SurfSense 2.4.0, started from its source on Linux.
 
 On a Windows computer of your own, [`run.ps1`](cli/tests/windows/run.ps1) does all of this once, with real
 videos, and removes every trace of itself afterwards.

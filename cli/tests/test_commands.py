@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import LINK, PL
 
-from yt2md import check, cli, engine, links, store, ui
+from yt2md import check, cli, engine, links, store, text, ui
 from yt2md.links import Link
 from yt2md.youtube import Blocked
 
@@ -161,6 +161,68 @@ def test_a_title_that_is_not_unique_is_asked_about(world):
     assert world.run("move", "r1", "--to", "X").code == 0 and world.run("move", "r9", "--to", "X").code == 2
 
 
+def course(world):
+    """A playlist of four, with two of its files in Week 1 and Week 1/Extra."""
+    world.playlist(*[f"Lecture {n}" for n in range(1, 5)])
+    world.run(LINK, "--yes")
+    world.run("move", "vid00000001", "--to", "Week 1")
+    world.run("move", "vid00000002", "--to", "Week 1/Extra")
+    return world.out / "Maths： part 1"
+
+
+def names(folder):
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+
+
+def test_moving_a_folder_keeps_the_folders_in_it(world):
+    base = course(world)
+    (base / "Week 1/Extra/my own.pdf").write_text("mine")
+    done = world.run("move", str(base / "Week 1"), "--to", "Archive/2025", "--json")
+    assert done.code == 0 and done.event("organized")[0]["moved"] == 2 and done.event("folder")[0]["other_files_stayed"] is True
+    assert names(base) == ["Archive/2025/Week 1/Extra/Lecture 2.md", "Archive/2025/Week 1/Lecture 1.md", "Lecture 3.md", "Lecture 4.md", "Week 1/Extra/my own.pdf"]
+    (base / "Week 1/Extra/my own.pdf").unlink()
+    world.run("move", str(base / "Archive"), "--to", str(world.out / "Else"))
+    assert names(world.out / "Else") == ["Archive/2025/Week 1/Extra/Lecture 2.md", "Archive/2025/Week 1/Lecture 1.md"] and not (base / "Archive").exists()
+    assert {Path(f["file"]).name for f in world.run("files", "--json").event("file")} == {f"Lecture {n}.md" for n in range(1, 5)}
+    assert world.run(LINK, "--yes", "--json").event("end")[0]["left"] == 0 and len(world.fetched()) == 4
+    for wrong, kind in ((["move", str(base), "--to", str(base / "In")], "into_itself"), (["move", str(world.home / "logs"), "--to", "X"], "not_found")):
+        assert world.run(*wrong, "--json").event("error")[0]["kind"] == kind
+
+
+def test_a_playlist_goes_on_where_its_folder_was_moved_to(world):
+    base = course(world)
+    done = world.run("rename", str(base), "Maths 1", "--json")
+    new = world.out / "Maths 1"
+    assert done.code == 0 and names(new) == ["Lecture 3.md", "Lecture 4.md", "Week 1/Extra/Lecture 2.md", "Week 1/Lecture 1.md"] and not base.exists()
+    world.playlist(*[f"Lecture {n}" for n in range(1, 6)])
+    world.run(LINK, "--yes")
+    assert names(new)[0] == "Lecture 3.md" and (new / "Lecture 5.md").is_file() and not base.exists()
+    (new / "Week 1/Lecture 1.md").unlink()
+    assert world.run("rebuild", str(new), "--yes").code == 0 and (new / "Week 1/Lecture 1.md").is_file()
+    assert world.run("rename", str(new / "Week 1"), "Week 01: Sets").code == 0 and (new / "Week 01： Sets/Extra/Lecture 2.md").is_file()
+    (world.out / "Taken").mkdir()
+    for wrong, kind in (([str(new), "Taken"], "name_taken"), ([str(new), "A/B"], "input"), ([str(new / "Lecture 3.md"), "New title"], "not_found"), ([str(new)], "input")):
+        assert world.run("rename", *wrong, "--json").event("error")[0]["kind"] == kind and names(new)[0] == "Lecture 3.md"
+
+
+def test_a_plan_with_folders_and_empty_ones(world, tmp_path):
+    base, plan = course(world), tmp_path / "plan.json"
+    plan.write_text(json.dumps({"Done": [str(base / "Week 1"), "vid00000003"], "Later": []}))
+    assert world.run("organize", str(plan), "--json").event("error")[0]["kind"] == "no_folder" and (base / "Week 1").exists()  # where should Later be?
+    assert world.run("organize", str(plan), "--out", str(world.out / "Course"), "--json").code == 0
+    assert names(world.out / "Course") == ["Done/Lecture 3.md", "Done/Week 1/Extra/Lecture 2.md", "Done/Week 1/Lecture 1.md"] and (world.out / "Course/Later").is_dir()
+    done = world.out / "Course/Done"
+    plan.write_text(json.dumps({"A": [str(done)], "B": [str(done / "Week 1")]}))
+    assert world.run("organize", str(plan), "--json").event("error")[0]["kind"] == "bad_plan" and done.exists()
+
+
+def test_a_title_with_a_mistake_in_it(world):
+    world.playlist("What is a neural network 1")
+    world.run(LINK, "--yes")
+    message = world.run("move", "What is a neural netwrk 1", "--to", "X", "--json").event("error")[0]["message"]
+    assert 'Did you mean "What is a neural network 1" (vid00000001)?' in message
+
+
 # --- remembering ---
 
 def test_remembered_folders(world, tmp_path, monkeypatch):
@@ -183,6 +245,25 @@ def test_remembered_folders(world, tmp_path, monkeypatch):
 
 
 # --- what an AI sees ---
+
+def test_every_line_of_json_is_plain_ascii(world, tmp_path):
+    """A Windows PowerShell reads it in the alphabet of its window, and would break any other letter."""
+    world.playlist("गणित का परिचय: भाग 1", "What? | 2", title="गणित 👩‍🔬")
+    for command in ([LINK, "--yes"], ["files"], ["status"], ["guide"], ["check", f"{LINK} гиперссылка"], ["move", "नहीं", "--to", "गणित"], ["move", "vid00000001", "--to", "गणित/भाग"], ["doctor"]):
+        done = world.run(*command, "--json")
+        assert done.out and done.out.isascii(), command
+    assert Path(world.run("files", "vid00000001", "--json").event("file")[0]["file"]) == world.out / "गणित 👩‍🔬" / "गणित/भाग" / "गणित का परिचय： भाग 1.md"
+
+
+@pytest.mark.parametrize("code", ["utf-8", "utf-8-sig", "utf-16", "utf-16-be"])
+def test_plans_and_texts_in_every_alphabet_windows_writes(world, tmp_path, code):
+    world.playlist("Lecture 1")
+    world.run(LINK, "--yes")
+    data = json.dumps({"गणित": ["vid00000001"]}, ensure_ascii=False).encode(code)
+    (tmp_path / "plan.json").write_bytes(b"\xfe\xff" + data if code == "utf-16-be" else data)
+    assert world.run("organize", str(tmp_path / "plan.json")).code == 0 and (world.out / "Maths： part 1/गणित/Lecture 1.md").is_file()
+    assert text.decode("Führung".encode("cp1252")).startswith("F")  # an old program's own alphabet: at least no crash
+
 
 def test_progress_in_every_line(world):
     world.playlist("Lecture 1", "Lecture 2", "Lecture 3", "Lecture 4")
@@ -237,11 +318,12 @@ def test_an_option_that_does_nothing_is_said(world):
 def test_the_guide_matches_the_program(world):
     guide = world.run("guide").out
     assert guide.strip() == resources.files("yt2md").joinpath("guide.md").read_text(encoding="utf-8").strip()
+    assert guide.isascii()  # it is read in any terminal
     options = {s for a in cli.parser()._actions for s in a.option_strings}
     assert set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", guide)) <= options
     named = set(re.findall(r"yt2md ([a-z]+)", guide)) - {"saves", "keeps", "deletes"}
     assert named <= set(cli.COMMANDS), named - set(cli.COMMANDS)
-    from yt2md.commands import SURFSENSE
+    from yt2md.sources import SURFSENSE
     assert set(re.findall(r"yt2md surfsense ([a-z]+)", guide)) - {"does"} == set(SURFSENSE)
     code = "".join(f.read_text(encoding="utf-8") for f in Path(cli.__file__).parent.glob("*.py"))
     for kind in re.findall(r"`([a-z]+_[a-z_]+)`", guide):

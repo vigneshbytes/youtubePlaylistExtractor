@@ -370,7 +370,7 @@ def uninstall(ui, home: Path, *, progress: bool) -> int:
             ui.warn(f"{paths.short(file)} is in use. Delete it yourself when it is not.")
     remove_from_path(home)
     folders = [home / name for name in OWN_FOLDERS + (("runs", "raw") if progress else ())]
-    files = [home / name for name in ("source", paths.MARKER, "settings.json", "memory.json", "now.json", "lock", "refused")]
+    files = [home / name for name in ("source", paths.MARKER, "settings.json", "memory.json", "now.json", "lock", "youtube.json", "refused")]
     if os.name == "nt":
         # The files in use can only go once this program has ended.
         # The folder's name goes in a variable: cmd misreads names like Zoë or गणित inside a script.

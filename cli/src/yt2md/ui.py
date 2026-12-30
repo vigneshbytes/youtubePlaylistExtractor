@@ -317,7 +317,9 @@ class Json(Plain):
         self.emit(event, **fields, next=_steps(next))
 
     def emit(self, event: str, **fields) -> None:
-        print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
+        # Other letters as \u0917: the same to every JSON reader, and safe in a Windows PowerShell, which reads
+        # what a program says in an alphabet of 1981 and would hand on broken titles and paths.
+        print(json.dumps({"event": event, **fields}), flush=True)
 
     def begin(self, run: dict, to_do: int, pace) -> None:
         self.pace, self.to_do = pace, to_do
@@ -345,7 +347,7 @@ class Json(Plain):
                   **({"message": problem} if code in (1, 4, 5) and problem else {}), log=str(log) if log else None, next=_steps(next_steps(run, code)))
 
     def problem(self, problem: Problem) -> None:
-        self.emit("error", code=problem.code, kind=problem.kind, message=str(problem), next=_steps(problem.next))
+        self.emit("error", code=problem.code, kind=problem.kind, message=str(problem), **problem.more, next=_steps(problem.next))
 
 
 def _steps(steps: list[tuple[str, str | None]]) -> list[dict]:

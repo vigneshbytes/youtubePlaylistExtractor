@@ -1,11 +1,12 @@
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
 from conftest import LINK, PL
 
-from yt2md import engine, store, system
+from yt2md import cli, engine, store, system
 from yt2md.youtube import Blocked, NetworkProblem
 
 NOW = ("--yes", "--json")
@@ -118,12 +119,12 @@ def test_refused_again_and_again_waits_longer_then_stops_and_rests(world, monkey
     waits.clear()
     world.youtube.blocks = 99
     world.youtube.calls.clear()
+    monkeypatch.setattr(engine, "REST", 3600)
     done = world.run("resume", *NOW)
     assert done.code == 4 and waits == [(0.01, "youtube_refusing"), (0.02, "youtube_refusing"), (0.03, "youtube_refusing")]
     assert world.fetched() == ["vid00000003", "vid00000003", "vid00000004", "vid00000003"]  # four questions, then silence
     assert done.event("end")[0]["saved"] == 2 and done.event("end")[0]["left"] == 2 and world.files() == ["Lecture 1.md", "Lecture 2.md"]
     # Started again at once, by hand or by a script, it rests before it asks anything.
-    monkeypatch.setattr(engine, "REST", 3600)
     world.youtube.blocks = 0
     waits.clear()
     done = world.run("resume", "--yes")
@@ -157,6 +158,73 @@ def test_slower_after_every_refusal(world, monkeypatch):
     monkeypatch.setattr(world.youtube, "details", refuses_even_ones)
     assert world.run(LINK, *NOW).code == 0
     assert pauses == [10, 20, 20, 40, 40, 80]
+
+
+def pauses_of(world, monkeypatch, *between):
+    """Records the pauses instead of making them."""
+    pauses = []
+    monkeypatch.setattr(world.youtube, "between", between)
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: pauses.append((round(s), why)))
+    return pauses
+
+
+def test_the_pause_also_counts_from_one_run_to_the_next(world, monkeypatch):
+    """An assistant saves links one by one, or gives several at once: each is a run, but YouTube sees one visitor."""
+    pauses = pauses_of(world, monkeypatch, 15, 15)
+    for n in (1, 2, 3):
+        assert world.run(f"https://youtu.be/vid0000000{n}", *NOW).code == 0
+    assert pauses == [(15, None), (15, None)]
+    world.run("https://youtu.be/vid00000004 https://youtu.be/vid00000005", *NOW)
+    assert pauses == [(15, None)] * 4
+    world.run("https://youtu.be/vid00000004", *NOW)  # already saved, so nobody is asked
+    assert pauses == [(15, None)] * 4
+    world.run("https://youtu.be/vid00000004", *NOW, "--lang", "hi")  # asked again
+    assert pauses == [(15, None)] * 5
+    store.Store(world.home).note_manners(last=time.time() - 10)
+    world.run("https://youtu.be/vid00000006", *NOW)
+    assert pauses[-1] == (5, None)
+    store.Store(world.home).note_manners(last=time.time() - 60)
+    world.run("https://youtu.be/vid00000007", *NOW)
+    store.Store(world.home).note_manners(last=time.time() + 9999)  # the clock was set back
+    world.run("https://youtu.be/vid00000008", *NOW)
+    assert len(pauses) == 6
+
+
+def test_starting_again_does_not_shorten_the_wait(world, monkeypatch):
+    """yt2md is stopped while it waits, and an assistant tries again at once."""
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (600, 1800, 3600))
+    monkeypatch.setattr(world.youtube, "between", (10, 10))
+    world.playlist("Lecture 1", "Lecture 2")
+    waits = []
+
+    def closed(self, seconds, why=None):
+        waits.append((round(seconds, -1), why))
+        if why:
+            raise engine.Interrupted
+    monkeypatch.setattr(engine.Engine, "pause", closed)
+    world.youtube.blocks = 1
+    assert world.run(LINK, *NOW).code == 4 and not waits  # refused at the list already
+    store.Store(world.home).note_manners(until=0, refused=0, slower=1)
+    details, asked = world.youtube.details, []
+    monkeypatch.setattr(world.youtube, "details", lambda self, v: (_ for _ in ()).throw(Blocked("not a bot")) if not asked and not asked.append(v) else details(self, v))
+    assert world.run(LINK, *NOW).code == 130 and waits == [(600, "youtube_refusing")]
+    assert world.run(LINK, *NOW).code == 130 and waits == [(600, "youtube_refusing")] * 2 and len(world.fetched()) == 0  # the rest of the ten minutes comes first
+    store.Store(world.home).note_manners(until=time.time() - 1)
+    waits.clear()
+    assert world.run(LINK, *NOW).code == 0
+    assert waits == [(20, None), (20, None)]  # twice as slow as before it was refused
+    known = store.Store(world.home).manners()
+    store.Store(world.home).note_manners(refused=known["refused"] - engine.SLOW_FOR, last=time.time())
+    waits.clear()
+    world.run("https://youtu.be/vid00000009", *NOW)
+    assert waits == [(10, None)]
+
+
+def test_a_damaged_note_about_youtube_is_no_problem(world):
+    world.home.mkdir(exist_ok=True)
+    for n, damaged in enumerate(("", "[]", '{"last": "x"}', '{"until": null}'), 1):
+        (world.home / "youtube.json").write_text(damaged)
+        assert world.run(f"https://youtu.be/vid0000000{n}", *NOW).code == 0 and "last" in store.Store(world.home).manners()
 
 
 def test_refused_before_it_starts(world):
@@ -357,6 +425,48 @@ def test_one_at_a_time(world):
     assert world.run(LINK, *NOW).code == 0
 
 
+def test_looking_whether_it_runs_does_not_stop_it_from_starting(world):
+    """`status` takes the lock for a moment. Whoever wants to work then waits that moment."""
+    import threading
+    other = store.Store(world.home)
+    other.lock()
+    threading.Timer(0.2, other.unlock).start()
+    world.playlist("Lecture 1")
+    assert world.run(LINK, *NOW).code == 0
+
+
+def test_hundreds_of_commands_do_not_touch_the_log_of_a_run(world, monkeypatch):
+    world.playlist("Lecture 1")
+    world.run(LINK, *NOW)
+    logs = world.home / "logs"
+    first = next(logs.glob("run-*.log"))
+    for _ in range(50):
+        assert world.run("files", "--json").code == 0
+    assert first.is_file() and sorted(p.name for p in logs.iterdir()) == ["commands.log", first.name]
+    (logs / "commands.log").write_text("x" * 1_100_000)
+    world.run("files")
+    assert (logs / "commands.log").stat().st_size < 1000 and (logs / "commands.old.log").exists()
+    # A log another yt2md has open cannot be deleted on Windows. That is no reason to stop.
+    for n in range(40):
+        (logs / f"run-20200101-0000{n:02}-1.log").write_text("old")
+    unlink = Path.unlink
+    monkeypatch.setattr(Path, "unlink", lambda self, **more: (_ for _ in ()).throw(PermissionError(13, "in use")) if self.name == "run-20200101-000000-1.log" else unlink(self, **more))
+    assert world.run("https://youtu.be/vid00000002", *NOW).code == 0
+    kept = sorted(p.name for p in logs.glob("run-*.log"))
+    assert kept[0] == "run-20200101-000000-1.log" and len(kept) in (cli.LOGS, cli.LOGS + 1) and first.is_file()
+
+
+def test_other_commands_work_while_something_is_saved(world, tmp_path):
+    other = store.Store(world.home)
+    other.lock()
+    try:
+        assert world.run("remember", "study", str(tmp_path), "--json").code == 0 and world.run("forget", "study").code == 0 and world.run("files").code == 0
+        error = world.run("organize", '{"A": ["x"]}', "--json").event("error")[0]
+        assert error["kind"] == "busy" and error["next"][0]["run"] == "yt2md status --json"
+    finally:
+        other.unlock()
+
+
 def test_status(world):
     assert world.run("status").out == "No runs yet.\n"
     world.playlist("Lecture 1", "Lecture 2")
@@ -384,6 +494,13 @@ def test_another_language_later_makes_a_second_file(world):
     world.run(LINK, *NOW, "--lang", "hi")
     world.run(LINK, *NOW)
     assert not world.fetched() and len(world.files()) == 4
+    listed = world.run("files", "--json").event("file")
+    assert sorted((Path(f["file"]).name, f["language"]) for f in listed) == [("Lecture 1 (2).md", "Hindi"), ("Lecture 1.md", "English"), ("Lecture 2 (2).md", "Hindi"), ("Lecture 2.md", "English")]
+    # By its code or title the newest is meant, by its path the other one.
+    world.run("move", "vid00000001", "--to", "Hindi")
+    world.run("move", str(world.out / "Maths： part 1/Lecture 1.md"), "--to", "English")
+    assert {Path(f["file"]).relative_to(world.out / "Maths： part 1").as_posix(): f["language"] for f in world.run("files", "--json").event("file")} == {
+        "Hindi/Lecture 1 (2).md": "Hindi", "English/Lecture 1.md": "English", "Lecture 2 (2).md": "Hindi", "Lecture 2.md": "English"}
 
 
 def test_doctor(world):

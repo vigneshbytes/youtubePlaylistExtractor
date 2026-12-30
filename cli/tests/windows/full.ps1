@@ -5,8 +5,8 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File full.ps1 look        shows what prepare would remove. Changes nothing
 #   ...                                                          prepare     5 minutes
-#   ...                                                          test       10 to 25 minutes, SurfSense open
-#   ...                                                          closed     asks you to close SurfSense
+#   ...                                                          test       10 to 25 minutes, SurfSense open. Add -Only youtube or -Only surfsense for a part of it
+#   ...                                                          closed     asks you to close SurfSense and open it again
 #   ...                                                          finish     removes everything, writes the report
 #
 # prepare looks for an earlier yt2md, copies its saved progress to a safe place, removes it and installs the new one.
@@ -17,7 +17,8 @@
 # Everything the test itself needs is in one folder, %USERPROFILE%\yt2md-test. No administrator rights.
 # In SurfSense it uses a workspace of its own, which it deletes again. It opens no personal files, takes no pictures, and
 # masks the names of user and computer. If something breaks off in the middle, finish can always be run.
-param([Parameter(Mandatory)][ValidateSet('look', 'prepare', 'test', 'closed', 'finish')][string]$Part, [string]$Version = 'local-extraction')
+param([Parameter(Mandatory)][ValidateSet('look', 'prepare', 'test', 'closed', 'finish')][string]$Part, [string]$Version = 'local-extraction',
+  [ValidateSet('all', 'youtube', 'surfsense')][string]$Only = 'all')
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -66,7 +67,7 @@ if ($Part -eq 'look') {
 $settings = @{
   TEMP = "$folder\temp"; TMP = "$folder\temp"; UV_CACHE_DIR = "$folder\uv-cache"; UV_PYTHON_INSTALL_DIR = "$folder\python"; UV_TOOL_DIR = "$folder\uv-tools"; UV_PYTHON_BIN_DIR = "$folder\uv-bin"
   UV_PROJECT_ENVIRONMENT = "$folder\environment"; UV_NO_CONFIG = '1'; UV_PYTHON_INSTALL_REGISTRY = '0'; UV_NO_PROGRESS = '1'; PYTHONUTF8 = '1'; PYTHONDONTWRITEBYTECODE = '1'
-  YT2MD_TEST_FOLDER = $folder
+  YT2MD_TEST_FOLDER = $folder; YT2MD_TEST_ONLY = $Only
 }
 
 if ($Part -eq 'prepare') {

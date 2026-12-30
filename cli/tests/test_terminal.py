@@ -163,6 +163,6 @@ def test_piped_output_is_plain_and_json_is_only_json(tmp_path):
     env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "YT2MD_HOME": str(tmp_path / "tool"), "YT2MD_FAKE": json.dumps({"plan": {PL: {"title": "Maths", "videos": ["Lecture 1 गणित 👩‍🔬 1"]}}, "downloads": str(tmp_path)})}
     done = subprocess.run([sys.executable, HERE / "fake.py", LINK, "--json"], env=env, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL)
     assert done.returncode == 0 and [json.loads(line)["event"] for line in done.stdout.splitlines()] == ["start", "video", "end"]
-    assert "Looking up" in done.stderr and "गणित 👩‍🔬" in done.stdout
+    assert "Looking up" in done.stderr and any("गणित 👩‍🔬" in (json.loads(line).get("title") or "") for line in done.stdout.splitlines())
     status = subprocess.run([sys.executable, HERE / "fake.py", "status"], env=env, capture_output=True, stdin=subprocess.DEVNULL)
     assert status.returncode == 0 and b"1 of 1" in status.stdout

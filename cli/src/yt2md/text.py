@@ -1,6 +1,8 @@
 """Turns captions and descriptions into clean text. Words are never rewritten."""
 
+import codecs
 import html
+import locale
 import re
 import unicodedata
 from collections import Counter
@@ -211,3 +213,14 @@ class SharedLines:
 
 def _key(line: str) -> str:
     return re.sub(r"[\W_]+", " ", line.lower()).strip() or line
+
+
+def decode(data: bytes) -> str:
+    """A text file from anywhere: UTF-8, what `>` makes in a Windows PowerShell (UTF-16), or an old program's own alphabet."""
+    for mark, name in ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16")):
+        if data.startswith(mark):
+            return data.decode(name, "replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode(locale.getencoding(), "replace")
