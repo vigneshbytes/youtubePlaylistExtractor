@@ -262,23 +262,25 @@ def shortcut_files() -> list[Path]:
 
 
 def make_shortcuts(home: Path) -> bool:
-    target, made = command(home), False
-    for file in shortcut_files():
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            if os.name == "nt":
-                script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:YT2MD_LINK); $s.TargetPath = $env:YT2MD_TARGET; "
-                          "$s.WorkingDirectory = $env:USERPROFILE; $s.Description = 'Save YouTube playlists as Markdown'; $s.Save()")
-                subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], timeout=60, capture_output=True,
-                               env={**os.environ, "YT2MD_LINK": str(file), "YT2MD_TARGET": str(target)}, **quiet())
-            elif sys.platform == "darwin":
+    """True when every one of them is there."""
+    target, files = command(home), shortcut_files()
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if os.name == "nt":
+            script = ("$shell = New-Object -ComObject WScript.Shell; foreach ($file in $env:YT2MD_LINKS -split '\\|') { "
+                      "$s = $shell.CreateShortcut($file); $s.TargetPath = $env:YT2MD_TARGET; $s.WorkingDirectory = $env:USERPROFILE; "
+                      "$s.Description = 'Save YouTube playlists as Markdown'; $s.Save() }")
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], timeout=240, capture_output=True,
+                           env={**os.environ, "YT2MD_LINKS": "|".join(map(str, files)), "YT2MD_TARGET": str(target)}, **quiet())
+        elif sys.platform == "darwin":
+            for file in files:
                 file.write_text(f'#!/bin/sh\nexec "{target}"\n', encoding="utf-8")
                 file.chmod(0o755)
-            else:
+        else:
+            for file in files:
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text("[Desktop Entry]\nType=Application\nName=yt2md\nComment=Save YouTube playlists as Markdown\n"
                                 f'Exec="{target}"\nTerminal=true\nCategories=Utility;\n', encoding="utf-8")
-            made = made or file.is_file()
-    return made
+    return bool(files) and all(file.is_file() for file in files)
 
 
 # --- the commands ---
