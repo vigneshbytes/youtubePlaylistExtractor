@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import fake  # noqa: E402
-from yt2md import cli, engine, paths, system  # noqa: E402
+from yt2md import check, cli, engine, paths, surfsense, system  # noqa: E402
 
 PL = "PLtest0000000"
 LINK = f"https://www.youtube.com/playlist?list={PL}"
@@ -58,6 +58,11 @@ def world(tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(engine, name, value)
     monkeypatch.setattr(engine, "online", lambda: True)
     monkeypatch.setattr(system, "awake", __import__("contextlib").nullcontext)
+    # No test asks YouTube. A code with "gone" in it does not exist.
+    monkeypatch.setattr(check, "ask", lambda url: check._no(check.BROKEN, "not_there", "YouTube has nothing at this link.") if "gone" in url else
+                        {"state": check.WORKS, "title": f"Title of {url[-11:]}", "channel": "Open College", "kind": "", "message": ""})
+    monkeypatch.setattr(check, "PAUSE", 0)
+    monkeypatch.setattr(surfsense, "usual_places", lambda: [tmp_path / "surfsense"])
     monkeypatch.setattr(fake.FakeYouTube, "plan", {})
     monkeypatch.setattr(fake.FakeYouTube, "calls", [])
     monkeypatch.setattr(fake.FakeYouTube, "blocks", 0)

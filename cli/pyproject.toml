@@ -1,6 +1,6 @@
 [project]
 name = "yt2md"
-version = "0.2.0"
+version = "0.3.0"
 description = "Save a YouTube playlist as clean Markdown files, ready for SurfSense and other AI apps"
 readme = "README.md"
 license = "MIT"

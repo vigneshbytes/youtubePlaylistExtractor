@@ -34,7 +34,7 @@ def test_every_command_is_documented_and_exists():
 
 
 def test_exit_codes():
-    assert [int(c) for c in rows("### Exit codes")] == [0, 1, 2, 3, 4, 5, 130]
+    assert [int(c) for c in rows("### Exit codes")] == [0, 1, 2, 3, 4, 5, 6, 130]
 
 
 def test_reasons_waits_and_results():
@@ -43,6 +43,8 @@ def test_reasons_waits_and_results():
     for wait in ui.WAITS:
         assert f"`{wait}`" in REFERENCE, wait
     from yt2md import store
+    from yt2md.commands import SURFSENSE
+    assert set(re.findall(r"`yt2md surfsense ([a-z]+)", MANUAL)) | {"organize"} == set(SURFSENSE)
     for result in (store.SAVED, store.SKIPPED, store.LISTED, store.LATER, store.FAILED, "to_do"):
         assert f"`{result}`" in REFERENCE, result
 

@@ -363,7 +363,7 @@ def test_status(world):
     world.run(LINK, *NOW, "--limit", "1")
     line = world.run("status").out
     assert line.startswith("r1") and "1 of 2" in line and "1 left" in line
-    assert world.run("status", "--json").events[0]["left"] == 1
+    assert world.run("status", "--json").events[0] == {"event": "now", "doing": None} and world.run("status", "--json").event("run")[0]["left"] == 1
 
 
 def test_the_language_is_remembered_by_resume(world):

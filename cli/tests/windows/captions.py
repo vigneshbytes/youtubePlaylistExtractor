@@ -4,7 +4,7 @@ import sys
 import time
 from pathlib import Path
 
-from yt2md import render, text, youtube
+from yt2md import text, youtube
 
 VIDEO = "aircAruvnKk"
 
@@ -25,6 +25,5 @@ time.sleep(5)
 captions = reader.captions(raw["track"])
 assert captions["kind"] == "automatic"
 print("yt-dlp:", look(captions))
-print("  begins:", render.transcript(captions["cues"], [])[0][:200])
 time.sleep(5)
 print("backup:", look(reader.backup(VIDEO)))

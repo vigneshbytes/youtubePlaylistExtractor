@@ -206,10 +206,23 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                 continue
             with step(f"A new {name} window knows the command, and a quoted link works"):
                 t = shell(name)
-                t.type("yt2md --version").expect("yt2md 0.2.0", 60)
+                t.type("yt2md --version").expect("yt2md 0.3.0", 60)
                 t.type('yt2md "https://www.youtube.com/watch?v=abc&list=x" --yes').expect("yt2md", 5)
                 t.type("yt2md doctor").expect("Everything is in order", 90)
                 t.type("exit").end(30)
+
+        with step("What an AI assistant types: guide, check, folders, remembering, SurfSense") as note:
+            assert "instructions for an AI assistant" in tool("guide").stdout
+            done = tool("check", "a [link](https://youtu.be/aircAruvnKk), https://youtu.be/aaaaaaaaaaa and youtu.be/abc", "--json")
+            found = [json.loads(line) for line in done.stdout.splitlines()]
+            note(f"links: {[(f['state'], f['kind']) for f in found if f['event'] == 'link']}")
+            assert done.returncode == 3 and found[2]["kind"] == "cut_off"
+            (work / "Notes é.md").write_text("# Notes", encoding="utf-8")
+            done = tool("move", work / "Notes é.md", "--to", r"Maths\Week 1: Sets", "--json")
+            assert done.returncode == 0 and (work / "Maths" / "Week 1： Sets" / "Notes é.md").is_file(), done.stdout + done.stderr
+            assert tool("remember", "study", work).returncode == 0 and tool("forget", "study").returncode == 0
+            done = tool("surfsense", "--json", USERPROFILE=str(work))
+            assert done.returncode == 5 and "surfsense_not_found" in done.stdout and "Your data > Open folder" in tool("surfsense", "find").stdout
 
         with step("Double-clicking the shortcut on the desktop") as note:
             links = [f / "yt2md.lnk" for f in shortcuts_in()]

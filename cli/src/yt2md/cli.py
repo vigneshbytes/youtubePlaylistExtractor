@@ -11,41 +11,59 @@ import time
 import traceback
 from pathlib import Path
 
-from yt2md import __version__, engine, links, paths, store, system, text, ui
+from yt2md import __version__, check, engine, links, memory, paths, saved, store, system, text, ui
+from yt2md.commands import Commands
+from yt2md.problems import Problem
 from yt2md.youtube import Blocked, NetworkProblem, NoPlaylist, YouTube
 
-COMMANDS = ("resume", "status", "rebuild", "doctor", "update", "uninstall")
+COMMANDS = ("check", "resume", "status", "files", "move", "organize", "remember", "forget", "surfsense", "guide", "rebuild", "doctor", "update", "uninstall")
+# Options that belong to some commands only, so a mistake is said and not silently ignored. "" is saving.
+ONLY = {"file": ("", "check", "organize", "surfsense"), "folder": ("", "surfsense"), "to": ("move", "surfsense"), "surfsense": ("",), "workspace": ("", "surfsense"),
+        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "out": ("", "move", "organize"), "lang": ("", "resume"), "limit": ("", "resume", "surfsense")}
 MANY = 200
 log = logging.getLogger("yt2md")
 
 HELP = """\
-Save a YouTube playlist as clean Markdown files, one per video.
+Saves YouTube playlists and videos as clean Markdown files, files them in folders, and puts them into SurfSense.
 
-  yt2md                       asks for a link and a folder
-  yt2md "LINK" [options]      saves a playlist or a video; always quote the link
-  yt2md resume [RUN]          continues an unfinished run
-  yt2md status                lists runs and how far they got
-  yt2md rebuild FOLDER        writes the files again from saved data
-  yt2md doctor                checks and repairs the installation
-  yt2md update                updates yt2md and yt-dlp
-  yt2md uninstall             removes yt2md, never your .md files
+  yt2md                              asks for a link and a folder
+  yt2md "LINK" [options]             saves a playlist or a video; any text with links in it will do
+  yt2md check "TEXT"                 finds the links in a text and says which ones work
+  yt2md status                       what is running now, and how far each playlist got
+  yt2md resume [RUN]                 continues an unfinished run
+  yt2md files [ITEM ...]             lists the saved files
+  yt2md move ITEM ... --to "A/B"     files saved files in a folder, made when needed
+  yt2md organize PLAN.json           does many moves at once
+  yt2md remember [NAME "FOLDER"]     gives a folder a name; surfsense, workspace and out are special
+  yt2md forget NAME                  forgets it
+  yt2md surfsense                    what SurfSense holds, and whether it is open
+    find, tree, search "WORDS", read NUMBER                       look
+    mkdir "A/B", add ITEM ..., move NUMBER ..., organize PLAN     change, --to "A/B"
+  yt2md guide                        the instructions for an AI assistant
+  yt2md rebuild FOLDER, doctor, update, uninstall
+
+An ITEM is a file, a folder, a run such as r3, a video's code or link, or a title.
+Every command takes --json, and then answers with one JSON object per line.
 """
 
 
-class Problem(Exception):
-    """Ends the command with this code and message."""
-
-    def __init__(self, code: int, message: str) -> None:
-        super().__init__(message)
-        self.code = code
+WORST = [0, 3, 6, 2, 5, 1, 4, 130]  # exit codes, from the least to the most important
 
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="yt2md", description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter, usage="yt2md [LINK or command] [options]",
-                                epilog=f"Exit codes: 0 all saved, 1 unexpected, 2 link or option, 3 some missing, 4 YouTube refuses, 5 this computer, 130 stopped.\nGuide: {ui.ISSUES.removesuffix('/issues')}",
+                                epilog=f"Exit codes: 0 all saved, 1 unexpected, 2 link or option, 3 some missing, 4 YouTube refuses, 5 this computer, 6 SurfSense is not open, 130 stopped.\nGuide: {ui.ISSUES.removesuffix('/issues')}",
                                 allow_abbrev=False)
     p.add_argument("what", nargs="*", help=argparse.SUPPRESS)
-    p.add_argument("--out", metavar="FOLDER", help="where the playlist's folder is created (default: Downloads)")
+    p.add_argument("--out", metavar="FOLDER", help="where to save: a folder, or a remembered name (default: the one remembered as out, or Downloads)")
+    p.add_argument("--folder", metavar='"A/B"', help="save into folders of this name in --out, instead of one named after the playlist; for surfsense tree and search: only in there")
+    p.add_argument("--surfsense", metavar='"A/B"', help="afterwards put the files into this folder in SurfSense")
+    p.add_argument("--workspace", metavar="NUMBER", help="the workspace in SurfSense (default: the remembered or only one)")
+    p.add_argument("--to", metavar='"A/B"', help="for move and add: the folder, made when needed")
+    p.add_argument("--wait", action="store_true", help="for adding to SurfSense: until it has read the files")
+    p.add_argument("--again", action="store_true", help="for adding to SurfSense: also files it already holds in another folder")
+    p.add_argument("--file", metavar="FILE", help="read the text, or the plan, from this file")
+    p.add_argument("--offline", action="store_true", help="for check: only looks at the form of the links")
     p.add_argument("--lang", metavar="CODE", help="another caption language, such as hi, if the video has it")
     p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet")
     p.add_argument("--all", action="store_true", help=f"confirms a run of more than {MANY} videos")
@@ -63,12 +81,13 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-class App:
+class App(Commands):
     def __init__(self, args: argparse.Namespace, make_youtube=YouTube) -> None:
         self.args = args
         self.home = paths.tool_home()
         self.ui = ui.choose(as_json=args.json, plain=args.plain, yes=args.yes)
         self.store = store.Store(self.home)
+        self.memory = memory.Memory(self.home)
         self.stop = engine.Stop()
         self.make_youtube = make_youtube
         self.log_file: Path | None = None
@@ -82,11 +101,19 @@ class App:
         name, rest = (a.what[0], a.what[1:]) if a.what and a.what[0] in COMMANDS else ("", a.what)
         if a.limit is not None and a.limit < 1:
             raise Problem(2, "--limit takes a number from 1.")
-        if name in ("status", "doctor", "update", "uninstall") and rest:
+        for option, commands in ONLY.items():
+            if getattr(a, option) not in (None, False) and name not in commands:
+                raise Problem(2, f"--{option} does nothing with {'yt2md ' + name if name else 'saving'}. See: yt2md --help")
+        if name in ("status", "doctor", "update", "uninstall", "guide") and rest:
             raise Problem(2, f'"yt2md {name}" takes nothing after it.')
-        if name == "status":
-            return self.status()
+        if name in ("status", "guide"):  # these never wait for anything, not even for the log
+            return self.status() if name == "status" else self.do_guide()
         self.start_log()
+        if name in ("check", "files", "surfsense"):
+            return getattr(self, f"do_{name}")(rest)
+        if name in ("move", "organize", "remember", "forget"):
+            with self.alone():
+                return getattr(self, f"do_{name}")(rest)
         if name == "doctor":
             return system.doctor(self.ui, self.home, setup=a.setup, as_json=a.json)
         if name == "update":
@@ -102,16 +129,44 @@ class App:
         with self.alone():
             if name == "resume":
                 return self.resume(rest)
-            if rest:
-                try:
-                    wanted = links.parse_links(" ".join(rest))
-                except links.BadLink as error:
-                    raise Problem(2, str(error)) from None
-                return self.do_links(wanted)
+            if rest or a.file:
+                wanted, flagged = self.usable(self.given(rest))
+                if a.surfsense is not None:
+                    self.surfsense_ready()
+                return max(self.do_links(wanted), 3 if flagged else 0, key=WORST.index)
             if not self.ui.interactive:
                 raise Problem(2, f'Give a link: yt2md "{links.EXAMPLE}"')
             self.guided = True
             return self.guide()
+
+    def usable(self, said: str) -> tuple[list[links.Link], int]:
+        """The links to work on, and how many had to be left out. With several, they are looked up first,
+        so a broken one is told now and not after hours."""
+        found = links.scan(said)
+        good = [f.link for f in found if f.link]
+        if not good:
+            try:
+                links.parse_links(said)
+            except links.BadLink as error:
+                raise Problem(2, str(error), error.kind) from None
+        if len(found) == 1:
+            return good, 0
+        verdicts = []
+        for v, f in zip(check.check(found, online=not self.args.dry_run), found, strict=True):
+            verdicts.append((v, f))
+            self.ui.tell("link", f"  {'works' if v['state'] == check.WORKS else 'BROKEN, left out' if v['state'] == check.BROKEN else 'not sure, tried anyway'}: "
+                         f"{v['title'] or v['text'][:90]}" + (f"  ({v['message']})" if v["message"] else ""), number=len(verdicts), **v)
+        good = [f.link for v, f in verdicts if v["state"] != check.BROKEN]
+        if not good:
+            raise Problem(2, "None of these links works.", "no_links")
+        return good, len(found) - len(good)
+
+    def surfsense_ready(self) -> None:
+        """Said before hours of work, not after."""
+        try:
+            self._change()
+        except Problem as problem:
+            self.ui.warn(f"{problem} The files are saved all the same, and can be added later.")
 
     def start_log(self) -> None:
         folder = self.home / "logs"
@@ -141,6 +196,14 @@ class App:
 
     def status(self) -> int:
         runs = self.store.all()
+        now = self.store.now()
+        if now:
+            left = max(0, now["until"] - time.time()) if now.get("until") else None
+            words = " ".join(filter(None, [f"Working now on {now['run']}:" if now.get("run") else "Working now:", f"{now['done']} of {now['to_do']} done," if "done" in now else "",
+                                           now["doing"], f"{text.one_line(now.get('title'))[:60]}" if now.get("title") else "", f"({ui.about(left)} left)" if left else ""]))
+            self.ui.tell("now", words, **{k: v for k, v in now.items() if k not in ("until", "since")}, **({"wait_left": round(left)} if left is not None else {}), quiet_for=round(time.time() - now.get("since", time.time())))
+        elif self.args.json:
+            self.ui.emit("now", doing=None)
         for run in runs:
             n = store.counts(run)
             if self.args.json:
@@ -231,7 +294,6 @@ class App:
 
     def do_links(self, wanted: list[links.Link]) -> int:
         """Several links one after another. The worst result is the one returned."""
-        order = [0, 3, 2, 5, 1, 4, 130]
         worst = 0
         for link in wanted:
             try:
@@ -239,9 +301,9 @@ class App:
             except Problem as problem:
                 if len(wanted) == 1:
                     raise
-                self.ui.problem(problem.code, str(problem))
+                self.ui.problem(problem)
                 code = problem.code
-            worst = max(worst, code, key=order.index)
+            worst = max(worst, code, key=WORST.index)
             if code in (1, 4, 5, 130):
                 break
         return worst
@@ -271,7 +333,7 @@ class App:
         if run:
             before = set(run["videos"])
             merge(run, listing)
-            if not self.args.out and not self.args.dry_run:
+            if not (self.args.out or self.args.folder) and not self.args.dry_run:
                 self.returning(run, len(set(run["videos"]) - before))
         else:
             self.refuse_many(sum(not v["reason"] for v in found))  # before a folder is made
@@ -279,16 +341,16 @@ class App:
             run = self.store.new("playlist", playlist_id, listing["title"], folder)
             merge(run, listing)
             adopt(run, self.store)
-        if self.args.out and not self.args.dry_run:
+        if (self.args.out or self.args.folder) and not self.args.dry_run:
             self.relocate(run)
         return run
 
     def single_video(self, video_id: str) -> dict:
         run = self.store.find("video", video_id)
-        if run and self.args.out and not self.args.dry_run:
+        if run and (self.args.out or self.args.folder) and not self.args.dry_run:
             self.relocate(run)
         if not run:
-            folder = Path("") if self.args.dry_run else self.base_folder()
+            folder = Path("") if self.args.dry_run else self.base_folder() / self.named()
             run = self.store.new("video", video_id, "One video", folder)
             run["videos"][video_id] = store.new_video(video_id, None, 1)
         self.folder_gone(run)
@@ -337,14 +399,15 @@ class App:
     def base_folder(self) -> Path:
         """Where to save. Asks only a person, and only once per link."""
         if self.args.out:
-            folder = Path(self.args.out).expanduser().absolute()
+            folder = self.memory.folder(self.args.out)
             if problem := folder_problem(folder, create=True):
                 raise Problem(5, problem)
             return folder
-        default = paths.downloads()
+        remembered = self.memory.get(memory.OUT)
+        default = Path(remembered) if remembered else paths.downloads()
         while self.ui.interactive:
             answer = self.ui.ask(f"Save to {paths.short(default)}? Press Enter, or type another folder: ").strip("\"'")
-            folder = Path(answer).expanduser().absolute() if answer else default
+            folder = self.memory.folder(answer) if answer else default
             if not folder.exists() and not self.ui.yes(f"  {paths.short(folder)} does not exist. Create it?"):
                 continue
             if not (problem := folder_problem(folder, create=True)):
@@ -356,6 +419,8 @@ class App:
 
     def playlist_folder(self, title: str, videos: set[str]) -> Path:
         base = self.base_folder()
+        if self.args.folder:
+            return base / self.named()
         name, extra = paths.folder_name(title), 1
         while True:
             folder = base / (name if extra == 1 else f"{name} ({extra})")
@@ -368,9 +433,13 @@ class App:
             raise Problem(5, str(error)) from None
         return folder
 
+    def named(self) -> Path:
+        """The folders of --folder, below where things are saved."""
+        return saved.subfolder(self.args.folder) if self.args.folder else Path()
+
     def relocate(self, run: dict) -> None:
         base = self.base_folder()
-        target = base / Path(run["folder"]).name if run["kind"] == "playlist" else base
+        target = base / self.named() if self.args.folder or run["kind"] == "video" else base / Path(run["folder"]).name
         if not _same(target, Path(run["folder"])):
             engine.move(run, target)
 
@@ -407,12 +476,25 @@ class App:
             self.store.save(run)
         log.info("ended with %s: %s", code, worker.last_problem)
         self.ui.end(run, code, queue, worker.last_problem, self.log_file)
+        if a.surfsense is not None:
+            code = max(code, self.also_into_surfsense(run), key=WORST.index)
         if code == 1 and self.ui.interactive and not os.environ.get("YT2MD_UPDATED") and system.managed(self.home) \
                 and self.ui.yes("Update now and continue?"):
             return self.update_and_continue(run)
         if self.guided and code in (0, 3):
             return self.after(run, code, queue, again)
         return code
+
+    def also_into_surfsense(self, run: dict) -> int:
+        files = [f for f in saved.everything(self.store) if f.run["run"] == run["run"]]
+        if not files:
+            return 0
+        try:
+            return self.into_surfsense([(f, self.args.surfsense) for f in files])
+        except Problem as problem:
+            problem.next = [("The files are saved. Add them later", f'yt2md surfsense add {run["run"]} --to "{self.args.surfsense}"')]
+            self.ui.problem(problem)
+            return problem.code
 
     def refuse_many(self, amount: int) -> None:
         """Hours of work never start on a guess. A person is asked instead."""
@@ -449,16 +531,16 @@ class App:
         while code is None:
             pasted = self.ui.ask("Paste a YouTube playlist or video link:\n> ", more=True)
             try:
-                wanted = links.parse_links(pasted)
+                wanted, _ = self.usable(pasted)
                 if len(wanted) > 1 and not self.ui.yes(f"{len(wanted)} links found. Do them one after another?"):
                     continue
                 code = self.do_links(wanted)
-            except (links.BadLink, Problem) as error:
+            except Problem as error:
                 misses += 1
                 self.ui.warn(str(error))
                 if misses == 3:
                     self.ui.say("To find a link: open the playlist on YouTube, press Share, then Copy.")
-                if isinstance(error, Problem) and error.code != 2:
+                if error.code != 2:
                     return error.code
                 self.ui.say()
         return code
@@ -570,7 +652,7 @@ def source_of(file: Path) -> str | None:
 
 
 def belongs(folder: Path, videos: set[str]) -> bool:
-    return any(source_of(file) in videos for file in folder.glob("*.md"))
+    return any(source_of(file) in videos for file in folder.rglob("*.md"))
 
 
 def merge(run: dict, listing: dict) -> None:
@@ -604,10 +686,10 @@ def adopt(run: dict, files: store.Store) -> None:
     folder = Path(run["folder"])
     if run["folder"] == "." or not folder.is_dir():
         return
-    for path in sorted(folder.glob("*.md")):
+    for path in sorted(folder.rglob("*.md")):
         if video := run["videos"].get(source_of(path)):
             content = path.read_text(encoding="utf-8")
-            video.update(status=store.SAVED, reason=None, file=path.name, hash=store.fingerprint(content))
+            video.update(status=store.SAVED, reason=None, file=path.relative_to(folder).as_posix(), hash=store.fingerprint(content))
             if heading := re.match(r"# (.+)", content):
                 video["title"] = heading[1]
 
@@ -633,13 +715,13 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
         return answer
     app.ui.ask = question
 
-    code, message = 0, None
+    code, problem = 0, None
     try:
         code = app.main()
-    except Problem as problem:
-        code, message = problem.code, str(problem)
+    except Problem as error:
+        problem = error
     except system.Trouble as trouble:
-        code, message = 5, str(trouble)
+        problem = Problem(5, str(trouble))
     except ui.Quit:
         pass
     except (KeyboardInterrupt, EOFError, engine.Interrupted):
@@ -652,18 +734,19 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
     except OSError as error:  # YouTube's connection problems never come this far: this is a folder or a disk
         log.error("%s", traceback.format_exc())
         what = paths.short(error.filename) if isinstance(error.filename, (str, Path)) else "A folder or file"
-        code, message = 5, f"{what} cannot be used: {error.strerror or error}. Check that its disk is connected, then run yt2md again."
+        problem = Problem(5, f"{what} cannot be used: {error.strerror or error}. Check that its disk is connected, then run yt2md again.", "file")
     except Exception as error:
         log.error("%s", traceback.format_exc())
         where = f" Details are in {paths.short(app.log_file)}." if app.log_file else ""
-        code, message = 1, f"Something unexpected went wrong ({type(error).__name__}). Your progress is safe.{where}"
+        problem = Problem(1, f"Something unexpected went wrong ({type(error).__name__}). Your progress is safe.{where}")
         if args.verbose:
             traceback.print_exc()
     finally:
         app.ui.close()
         signal.signal(signal.SIGINT, old)
-    if message:
-        app.ui.problem(code, message)
+    if problem:
+        code = problem.code
+        app.ui.problem(problem)
     if app.guided and code not in (0, 3, 130):
         hold()
     return code

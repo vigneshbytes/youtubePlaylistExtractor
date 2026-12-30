@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.13"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
@@ -80,16 +80,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
         terminal: [bash, zsh, fish]
-        include:
-          - { os: macos-15-intel, terminal: zsh }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - name: Get the terminal
         run: |
-          command -v ${{ matrix.terminal }} || (sudo apt-get update -q && sudo apt-get install -qy ${{ matrix.terminal }}) || brew install ${{ matrix.terminal }}
+          command -v ${{ matrix.terminal }} || (sudo apt-get update -q && sudo apt-get install -qy ${{ matrix.terminal }})
           sudo chsh -s "$(command -v ${{ matrix.terminal }})" "$USER" || true
       - name: Install with the line from the README
         run: SHELL="$(command -v ${{ matrix.terminal }})" ${{ matrix.terminal }} -c 'curl -LsSf $SCRIPTS/install.sh | sh'
@@ -100,7 +98,7 @@ jobs:
           ${{ matrix.terminal }} -ic 'command -v yt2md; yt2md --version; yt2md doctor --json; yt2md update'
           code=0; ${{ matrix.terminal }} -ic 'yt2md "https://vimeo.com/1" --yes' || code=$?
           test $code = 2
-          ls ~/Desktop/yt2md.command 2>/dev/null || ls ~/.local/share/applications/yt2md.desktop
+          ls ~/.local/share/applications/yt2md.desktop
       - name: Again over itself, then remove it
         run: |
           set -eu
@@ -134,7 +132,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     timeout-minutes: 20

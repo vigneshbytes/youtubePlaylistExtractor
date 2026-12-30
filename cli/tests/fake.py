@@ -114,6 +114,8 @@ if __name__ == "__main__":  # the real program with the stand-in, for tests that
         from yt2md import paths
         paths.downloads = lambda: Path(settings["downloads"])
     fast(settings.get("online", True))
+    from yt2md import check
+    check.ask = lambda url: {"state": check.WORKS, "title": url, "channel": None, "kind": "", "message": ""}
     if "between" in settings:
         FakeYouTube.between = (settings["between"],) * 2
     raise SystemExit(run(make_youtube=FakeYouTube))

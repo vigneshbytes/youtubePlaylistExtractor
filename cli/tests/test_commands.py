@@ -1,0 +1,242 @@
+"""Checking links, folders, remembering, and what an AI sees while it works."""
+
+import io
+import json
+import re
+import urllib.error
+from importlib import resources
+from pathlib import Path
+
+import pytest
+from conftest import LINK, PL
+
+from yt2md import check, cli, engine, links, store, ui
+from yt2md.links import Link
+from yt2md.youtube import Blocked
+
+V = "F9BZ5JsnjYM"
+REAL_LIST = "PL8dPuuaLjXtNlUrzyH5r6jN9ulIgZBpdo"
+
+
+@pytest.mark.parametrize("text, found", [
+    (f"Hi! Save https://www.youtube.com/playlist?list={REAL_LIST}, please.", [Link(playlist=REAL_LIST)]),
+    (f"[lecture one](https://youtu.be/{V}) and **https://youtu.be/dQw4w9WgXcQ**", [Link(video=V), Link(video="dQw4w9WgXcQ")]),
+    (f"<https://m.youtube.com/watch?v={V}&t=5s>; (www.youtube.com/watch?v={V})", [Link(video=V)]),
+    (f"- {REAL_LIST}\n- youtube.com/shorts/{V}\n", [Link(playlist=REAL_LIST), Link(video=V)]),
+    ("I love youtube videos, and Youtube.", []),
+    ("mail me at a@b.com, see README.md", []),
+])
+def test_links_in_any_text(text, found):
+    assert [f.link for f in links.scan(text)] == found
+
+
+@pytest.mark.parametrize("text, kind", [
+    ("https://youtu.be/F9BZ5Js", "cut_off"), ("https://www.youtube.com/watch?v=F9BZ5JsnjYM123", "cut_off"), ("https://www.youtube.com/@someone", "channel"),
+    ("https://vimeo.com/12345", "not_youtube"), ("see www.example.org/a", "not_youtube"), ("https://www.youtube.com/results?search_query=x", "search"),
+    ("https://www.youtube.com/clip/abc", "clip"), ("https://www.youtube.com/playlist?list=WL", "needs_sign_in"), ("https://www.youtube.com/", "names_nothing"),
+    ("https://www.youtube.com/playlist?list=RDabcdefghijkl", "mix"),
+])
+def test_what_is_wrong_with_a_link(text, kind):
+    assert [(f.link, f.kind) for f in links.scan(text)] == [(None, kind)]
+
+
+def test_check_says_which_links_work(world, tmp_path):
+    text = f"one {LINK} two https://youtu.be/gone0000000 three https://youtu.be/abc four https://youtu.be/{V}"
+    done = world.run("check", text, "--json")
+    assert done.code == 3 and [(e["state"], e["kind"]) for e in done.event("link")] == [("works", ""), ("broken", "not_there"), ("broken", "cut_off"), ("works", "")]
+    end = done.event("checked")[0]
+    assert (end["works"], end["broken"]) == (2, 2) and end["next"][0]["run"] == f'yt2md "{LINK}" "https://www.youtube.com/watch?v={V}" --yes --json'
+    (tmp_path / "links.txt").write_bytes(b"\xef\xbb\xbf" + f"https://youtu.be/{V}\r\n".encode())  # as Notepad saves it
+    assert world.run("check", "--file", str(tmp_path / "links.txt")).code == 0
+    assert "BROKEN" in world.run("check", text).out
+    offline = world.run("check", text, "--offline", "--json")
+    assert [e["state"] for e in offline.event("link")] == ["unsure", "unsure", "broken", "unsure"]
+    assert world.run("check", "nothing here", "--json").event("error")[0]["kind"] == "no_links"
+
+
+def test_piped_text(world, monkeypatch):
+    class Piped:
+        buffer = io.BytesIO(f"https://youtu.be/{V}".encode())
+
+        def isatty(self):
+            return False
+    monkeypatch.setattr("sys.stdin", Piped())
+    assert world.run("check", "-", "--json").event("link")[0]["state"] == "works"
+
+
+
+@pytest.mark.parametrize("answer, state, kind", [
+    (b'{"title": "Maths", "author_name": "IIT"}', "works", ""), (400, "broken", "not_there"), (404, "broken", "not_there"), (401, "unsure", "restricted"),
+    (429, "unsure", "not_checked"), (OSError("no network"), "unsure", "not_checked"), (b"<html>", "unsure", "not_checked"),
+])
+def test_the_question_to_youtube(monkeypatch, answer, state, kind):
+    asked = []
+
+    def urlopen(url, timeout):
+        asked.append(url)
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(url, answer, "no", {}, None)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(answer)
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    got = check.ask(f"https://www.youtube.com/watch?v={V}")
+    assert (got["state"], got["kind"]) == (state, kind) and asked[0].startswith("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D")
+
+
+def test_broken_links_do_not_stop_the_good_ones(world):
+    world.playlist("Lecture 1")
+    done = world.run(f"{LINK} https://youtu.be/gone0000000 https://vimeo.com/1", "--yes", "--json")
+    assert done.code == 3 and [e["state"] for e in done.event("link")] == ["works", "broken", "broken"] and done.event("end")[0]["saved"] == 1
+    assert world.run("https://youtu.be/gone0000000 https://vimeo.com/1", "--yes", "--json").event("error")[0]["kind"] == "no_links"
+
+
+# --- folders ---
+
+def test_saving_into_folders_of_ones_own(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    done = world.run(LINK, "--yes", "--json", "--folder", "Maths/Week 1: Sets")
+    assert done.code == 0 and sorted(p.name for p in (world.out / "Maths" / "Week 1： Sets").iterdir()) == ["Lecture 1.md", "Lecture 2.md"]
+    world.run("https://youtu.be/vid00000009", "--yes", "--folder", "Maths/Extra", "--out", str(world.out / "Other"))
+    assert (world.out / "Other/Maths/Extra/Lecture 9.md").is_file()
+    world.youtube.calls.clear()
+    world.run(LINK, "--yes", "--folder", "Elsewhere")  # again into another folder: from saved data
+    assert len(list((world.out / "Elsewhere").iterdir())) == 2 and not world.fetched()
+    assert world.run(LINK, "--yes", "--folder", "../..").code == 2
+
+
+def test_moving_saved_files_and_still_knowing_them(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 5)])
+    world.run(LINK, "--yes")
+    base = world.out / "Maths： part 1"
+    done = world.run("move", "vid00000001", "Lecture 2.md", "https://youtu.be/vid00000003", "--to", "Week 1/First", "--json")
+    assert done.code == 0 and done.event("organized")[0]["moved"] == 3 and sorted(p.name for p in (base / "Week 1/First").iterdir()) == ["Lecture 1.md", "Lecture 2.md", "Lecture 3.md"]
+    assert world.run("move", "vid00000001", "--to", "Week 1/First", "--json").event("file")[0]["result"] == "already_there"
+    world.run("move", "vid00000004", "--to", str(world.out / "Far away"))
+    listed = {f["title"]: Path(f["file"]) for f in world.run("files", "--json").event("file")}
+    assert listed == {**{f"Lecture {n}": base / f"Week 1/First/Lecture {n}.md" for n in (1, 2, 3)}, "Lecture 4": world.out / "Far away/Lecture 4.md"}
+    world.youtube.calls.clear()
+    world.playlist(*[f"Lecture {n}" for n in range(1, 6)])
+    assert world.run(LINK, "--yes").code == 0 and world.fetched() == ["vid00000005"]  # what was moved is not fetched again
+    (base / "Week 1/First/Lecture 1.md").unlink()
+    assert world.run("rebuild", str(base), "--yes").code == 0 and (base / "Week 1/First/Lecture 1.md").is_file()
+
+
+def test_a_plan_is_checked_before_its_first_step(world, tmp_path):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, "--yes")
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"A/B": ["vid00000001"], "C": ["vid00000002", "vid99999999"]}))
+    done = world.run("organize", str(plan), "--json")
+    assert done.code == 2 and "Nothing was moved" in done.event("error")[0]["message"] and world.files() == ["Lecture 1.md", "Lecture 2.md"]
+    plan.write_text(json.dumps({"A/B": ["vid00000001"], "C": "vid00000002"}), encoding="utf-8-sig")
+    done = world.run("organize", str(plan), "--out", str(world.out / "Course"), "--json")
+    assert done.code == 0 and (world.out / "Course/A/B/Lecture 1.md").is_file() and (world.out / "Course/C/Lecture 2.md").is_file()
+    assert world.run("organize", '{"D": ["vid00000001"]}', "--json").code == 0  # typed instead of in a file
+    for wrong in ("[1, 2]", "{", "{}", '{"A": 1.5}'):
+        assert world.run("organize", "--file", str(tmp_path / "x.json"), "--json").event("error")[0]["kind"] == "file" and plan.write_text(wrong)
+        assert world.run("organize", str(plan), "--json").event("error")[0]["kind"] == "bad_plan", wrong
+
+
+def test_two_files_of_one_name_both_stay(world, tmp_path):
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "Notes.md").write_text(folder)
+    world.run("move", str(tmp_path / "a/Notes.md"), "--to", str(tmp_path / "all"))
+    world.run("move", str(tmp_path / "b/Notes.md"), "--to", str(tmp_path / "all"))
+    assert {p.name: p.read_text() for p in (tmp_path / "all").iterdir()} == {"Notes.md": "a", "Notes (2).md": "b"}
+
+
+def test_a_title_that_is_not_unique_is_asked_about(world):
+    world.playlist("Lecture 1")
+    world.playlist("Lecture 2", key="PLother000000", title="Other")
+    world.run(LINK, "--yes")
+    world.run(LINK.replace(PL, "PLother000000"), "--yes")
+    (world.out / "Other/Lecture 2.md").rename(world.out / "Other/Lecture 1.md")
+    run = json.loads((world.home / "runs/playlist-PLother000000.json").read_text(encoding="utf-8"))
+    run["videos"]["vid00000002"]["file"] = "Lecture 1.md"
+    (world.home / "runs/playlist-PLother000000.json").write_text(json.dumps(run))
+    error = world.run("move", "Lecture 1", "--to", "X", "--json").event("error")[0]
+    assert error["kind"] == "ambiguous" and "vid00000001" in error["message"] and "vid00000002" in error["message"]
+    assert world.run("move", "r1", "--to", "X").code == 0 and world.run("move", "r9", "--to", "X").code == 2
+
+
+# --- remembering ---
+
+def test_remembered_folders(world, tmp_path):
+    world.playlist("Lecture 1")
+    assert "Nothing yet" in world.run("remember").out
+    assert world.run("remember", "Lectures", str(tmp_path / "Study"), "--json").event("remembered")[0]["exists"] is False
+    world.run(LINK, "--yes", "--out", "lectures/2026")
+    assert (tmp_path / "Study/2026/Maths： part 1/Lecture 1.md").is_file()
+    world.run("remember", "out", str(tmp_path / "Always"))
+    world.run("https://youtu.be/vid00000002", "--yes")
+    assert (tmp_path / "Always/Lecture 2.md").is_file()
+    assert {e["name"] for e in world.run("remember", "--json").event("remembered")} == {"lectures", "out"}
+    assert world.run("forget", "lectures").code == 0 and world.run("forget", "lectures").code == 2 and world.run("remember", "a b", "x").code == 2
+
+
+# --- what an AI sees ---
+
+def test_progress_in_every_line(world):
+    world.playlist("Lecture 1", "Lecture 2", "Lecture 3", "Lecture 4")
+    videos = world.run(LINK, "--yes", "--json").event("video")
+    assert [(v["done"], v["to_do"], v["percent"]) for v in videos] == [(1, 4, 25), (2, 4, 50), (3, 4, 75), (4, 4, 100)] and videos[-1]["seconds_left"] == 0
+
+
+def test_a_sign_of_life_while_waiting(world, monkeypatch):
+    world.playlist("Lecture 1")
+    monkeypatch.setattr(ui.Json, "ALIVE", 0.02)
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (0.3, 0.3, 0.3))
+    counted, details, asked = ui.Json.countdown, world.youtube.details, []
+    monkeypatch.setattr(ui.Json, "countdown", lambda self, left: counted(self, left + 60))  # only long waits need it
+
+    def refuses_once(self, video):
+        asked.append(video)
+        if len(asked) == 1:
+            raise Blocked("not a bot")
+        return details(self, video)
+    monkeypatch.setattr(world.youtube, "details", refuses_once)
+    done = world.run(LINK, "--yes", "--json")
+    alive = done.event("alive")
+    assert done.code == 0 and alive and alive[0]["doing"] == "waiting" and alive[0]["seconds_left"] >= 60
+
+
+def test_status_tells_what_runs_now(world):
+    files = store.Store(world.home)
+    assert files.now() is None
+    files.lock()
+    try:
+        files.live({"run": "r1", "doing": "waiting: youtube_refusing", "done": 3, "to_do": 9, "seconds_left": 100, "until": 4e9})
+        now = world.run("status", "--json").event("now")[0]
+        assert (now["run"], now["doing"], now["done"], now["to_do"]) == ("r1", "waiting: youtube_refusing", 3, 9) and now["wait_left"] > 0
+        assert "3 of 9 done" in world.run("status").out
+    finally:
+        files.unlock()
+    assert world.run("status", "--json").event("now")[0]["doing"] is None  # what a crash left behind does not count
+
+
+def test_limit_is_not_called_unfinished(world):
+    world.playlist("Lecture 1", "Lecture 2", "Lecture 3")
+    done = world.run(LINK, "--yes", "--limit", "2")
+    assert "1 more in the playlist, not asked for this time" in done.out and "still to get" not in done.out and "yt2md resume r1" in done.out
+
+
+def test_an_option_that_does_nothing_is_said(world):
+    for args in (["check", LINK, "--to", "x"], [LINK, "--offline"], ["status", "--wait"], ["remember", "--folder", "x"]):
+        done = world.run(*args, "--json")
+        assert done.code == 2 and "does nothing" in done.event("error")[0]["message"], args
+
+
+def test_the_guide_matches_the_program(world):
+    guide = world.run("guide").out
+    assert guide.strip() == resources.files("yt2md").joinpath("guide.md").read_text(encoding="utf-8").strip()
+    options = {s for a in cli.parser()._actions for s in a.option_strings}
+    assert set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", guide)) <= options
+    named = set(re.findall(r"yt2md ([a-z]+)", guide)) - {"saves", "keeps", "deletes"}
+    assert named <= set(cli.COMMANDS), named - set(cli.COMMANDS)
+    from yt2md.commands import SURFSENSE
+    assert set(re.findall(r"yt2md surfsense ([a-z]+)", guide)) - {"does"} == set(SURFSENSE)
+    code = "".join(f.read_text(encoding="utf-8") for f in Path(cli.__file__).parent.glob("*.py"))
+    for kind in re.findall(r"`([a-z]+_[a-z_]+)`", guide):
+        assert f'"{kind}"' in code or f"{kind}=" in code, kind

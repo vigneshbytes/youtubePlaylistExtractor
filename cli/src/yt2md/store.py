@@ -68,6 +68,33 @@ class Store:
             self._lock.close()
             self._lock = None
 
+    # --- what is going on right now, for another yt2md to read ---
+
+    def live(self, what: dict | None) -> None:
+        file = self.home / "now.json"
+        try:
+            if what is None:
+                file.unlink(missing_ok=True)
+            else:
+                write_file(file, json.dumps({**what, "since": round(time.time())}, ensure_ascii=False))
+        except OSError:
+            pass  # nobody's work depends on it
+
+    def now(self) -> dict | None:
+        """None when no yt2md is working. What a crash left behind does not count."""
+        try:
+            self.lock()
+            self.unlock()
+            return None
+        except Busy:
+            pass
+        except OSError:
+            return None
+        try:
+            return json.loads((self.home / "now.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"doing": "starting"}
+
     # --- when YouTube refused for good ---
 
     def give_up(self) -> None:

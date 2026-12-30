@@ -34,7 +34,7 @@ def test_accepts(text, expected):
     ("https://www.youtube.com/playlist?list=WL", "sign-in"), ("https://www.youtube.com/playlist?list=LL", "sign-in"),
     ("https://www.youtube.com/playlist?list=RDCLAK5uy_abcdefghij", "Mix"), ("https://www.youtube.com/clip/Ugkx", "clip"),
     ("https://www.youtube.com/", "names no playlist"), ("https://evil.example/?u=youtube.com/watch?v=" + V, "not a YouTube link"),
-    ("https://[broken", "damaged"),
+    ("https://[broken", "not a YouTube link"), ("https://youtu.be/F9BZ5Jsn", "cut off or mistyped"),
 ])
 def test_refuses_with_a_reason(text, says):
     with pytest.raises(BadLink, match=says):

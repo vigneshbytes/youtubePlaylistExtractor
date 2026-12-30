@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from yt2md import paths, render, store
+from yt2md.problems import Problem
 
 ISSUES = "https://github.com/vigneshbytes/youtubePlaylistExtractor/issues"
 WAITS = {"youtube_refusing": "YouTube asked us to slow down. Trying again in", "no_internet": "Waiting for the internet, at most"}
@@ -52,12 +53,27 @@ class Plain:
         self.interactive = interactive
         self.pace = None
         self.to_do = 0
+        self.last_sign = 0.0
 
     def print(self, line: str = "") -> None:
         print(line, flush=True)
 
     def say(self, line: str = "") -> None:
         self.print(line)
+
+    def tell(self, event: str, line: str, **fields) -> None:
+        """One finding: the line for a person, the fields for a program."""
+        self.print(line)
+
+    def done(self, event: str, line: str = "", *, next: list[tuple[str, str | None]] = (), **fields) -> None:
+        """The end of a command, and what can be done now: (why, command) pairs."""
+        if line:
+            self.print(line)
+        self.steps(next)
+
+    def steps(self, steps: list[tuple[str, str | None]]) -> None:
+        for i, (why, command) in enumerate(steps):
+            self.print(f"  {'Next:' if i == 0 else '     '} {why}{': ' + command if command else '.'}")
 
     def warn(self, line: str) -> None:
         self.print(f"Note: {line}")
@@ -98,10 +114,18 @@ class Plain:
             self.pace.tick()
 
     def waiting(self, reason: str, seconds: float) -> None:
+        self.last_sign = time.monotonic()
         self.print(f"{WAITS[reason]} {about(seconds)}.")
 
+    ALIVE = 120  # seconds between two signs of life while waiting
+
     def countdown(self, left: float) -> None:
-        pass
+        if time.monotonic() - self.last_sign >= self.ALIVE and left > 30:
+            self.last_sign = time.monotonic()
+            self.alive(left)
+
+    def alive(self, left: float) -> None:
+        self.print(f"  Still waiting, {about(left)} left. This is on purpose.")
 
     def video(self, video: dict) -> None:
         kind, words = outcome(video)
@@ -113,9 +137,11 @@ class Plain:
         self.close()
         for line in report(run, code, tried, problem, self.pace.elapsed if self.pace else 0):
             self.print(line)
+        self.steps(next_steps(run, code))
 
-    def problem(self, code: int, message: str) -> None:
-        self.error(message)
+    def problem(self, problem: Problem) -> None:
+        self.error(str(problem))
+        self.steps(problem.next)
 
     def close(self) -> None:
         pass
@@ -167,28 +193,29 @@ def report(run: dict, code: int, tried: list[dict], problem: str, seconds: float
         if len(lost) > 15:
             lines.append(f"  and {len(lost) - 15} more. See them all with: yt2md status")
     if numbers["left"]:
-        lines += ["", f"  {numbers['left']} still to get. Progress is saved."]
+        lines += ["", f"  {numbers['left']} more in the playlist, not asked for this time." if code == 0 else f"  {numbers['left']} still to get. Progress is saved."]
     if good:
         lines += ["", f"  Folder: {paths.short(run['folder'])}"]
 
+    return [*lines, ""]
+
+
+def next_steps(run: dict, code: int) -> list[tuple[str, str | None]]:
+    left = store.counts(run)["left"]
+    failed = any(v["status"] == store.FAILED for v in unsaved(run))
+    good = any(v["status"] == store.SAVED for v in run["videos"].values())
     steps = []
     if code == 4:
-        steps.append("Try again in a few hours: yt2md resume")
+        steps.append(("Try again in a few hours", "yt2md resume"))
     elif code == 1:
-        steps.append("YouTube probably changed something. Type: yt2md update   then: yt2md resume")
-        steps.append(f"If it keeps failing, report it: {ISSUES}")
-    elif numbers["left"]:
-        steps.append("Continue any time: yt2md resume")
-    elif any(v["status"] == store.FAILED for v in lost):
-        steps.append("Try the failed ones again: yt2md resume")
+        steps += [("YouTube probably changed something", "yt2md update"), ("Then go on", "yt2md resume"), ("If it keeps failing, report it at " + ISSUES, None)]
+    elif left:
+        steps.append(("Get the rest" if code == 0 else "Continue any time", f"yt2md resume {run['run']}"))
+    elif failed:
+        steps.append(("Try the failed ones again", f"yt2md resume {run['run']}"))
     if good and code in (0, 3):
-        steps.append("In SurfSense, choose + > Upload folder... and pick this folder."
-                     if run["kind"] == "playlist" else "Upload the file to SurfSense, or open it in any text editor.")
-        if len(good) > 200:
-            steps.append("That is a lot of files. SurfSense will need a while, so upload them in parts.")
-    if steps:
-        lines += ["", *(f"  Next: {s}" if i == 0 else f"        {s}" for i, s in enumerate(steps))]
-    return [*lines, ""]
+        steps.append(("Put the files into SurfSense, while it is open", f'yt2md surfsense add {run["run"]} --to "FOLDER/FOLDER"'))
+    return steps
 
 
 class Live(Plain):
@@ -277,9 +304,17 @@ class Live(Plain):
 class Json(Plain):
     """One JSON object per line on standard output. Everything else goes to standard error."""
 
+    ALIVE = 60
+
     def print(self, line: str = "") -> None:
         if line:
             print(line, file=sys.stderr, flush=True)
+
+    def tell(self, event: str, line: str, **fields) -> None:
+        self.emit(event, **fields)
+
+    def done(self, event: str, line: str = "", *, next: list[tuple[str, str | None]] = (), **fields) -> None:
+        self.emit(event, **fields, next=_steps(next))
 
     def emit(self, event: str, **fields) -> None:
         print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
@@ -290,22 +325,31 @@ class Json(Plain):
                   folder=run["folder"] if run["folder"] != "." else None, seconds_estimate=round(pace.left))
 
     def waiting(self, reason: str, seconds: float) -> None:
+        self.last_sign = time.monotonic()
         self.emit("wait", reason=reason, seconds=round(seconds))
+
+    def alive(self, left: float) -> None:
+        self.emit("alive", doing="waiting", seconds_left=round(left))
 
     def video(self, video: dict) -> None:
         saved = video["status"] in (store.FETCHED, store.SAVED)
         extra = {k: video.get(k) for k in (("captions", "source", "file") if saved else ("reason",))}
         self.emit("video", number=video["position"], id=video["id"], title=video.get("title"),
-                  result="saved" if saved else video["status"], **extra)
+                  result="saved" if saved else video["status"], **extra, done=self.pace.finished, to_do=self.to_do,
+                  percent=self.pace.finished * 100 // max(1, self.to_do), seconds_left=round(self.pace.left))
 
     def end(self, run: dict, code: int, tried: list[dict], problem: str, log: Path | None) -> None:
         missing = [{"number": v["position"], "id": v["id"], "title": v.get("title"), "result": v["status"], "reason": v.get("reason")}
                    for v in unsaved(run)]
         self.emit("end", run=run["run"], code=code, **store.counts(run), missing=missing, folder=run["folder"],
-                  **({"message": problem} if code in (1, 4, 5) and problem else {}), log=str(log) if log else None)
+                  **({"message": problem} if code in (1, 4, 5) and problem else {}), log=str(log) if log else None, next=_steps(next_steps(run, code)))
 
-    def problem(self, code: int, message: str) -> None:
-        self.emit("error", code=code, message=message)
+    def problem(self, problem: Problem) -> None:
+        self.emit("error", code=problem.code, kind=problem.kind, message=str(problem), next=_steps(problem.next))
+
+
+def _steps(steps: list[tuple[str, str | None]]) -> list[dict]:
+    return [{"why": why, "run": command} for why, command in steps]
 
 
 def _pasted_rest() -> str:

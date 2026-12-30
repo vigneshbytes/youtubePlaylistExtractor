@@ -62,6 +62,8 @@ class Engine:
         self.store, self.youtube, self.ui, self.stop = files, youtube, ui, stop
         self.lang = lang
         self.slower = 1
+        self.run: dict | None = None
+        self.pace: Pace | None = None
         self.told = False
         self.last_problem = ""
 
@@ -105,6 +107,7 @@ class Engine:
         end = time.monotonic() + seconds
         if reason:
             self.ui.waiting(reason, seconds)
+            self.live(doing=f"waiting: {reason}", until=round(time.time() + seconds))
         while (left := end - time.monotonic()) > 0:
             if self.stop.pressed:
                 raise Interrupted
@@ -134,17 +137,26 @@ class Engine:
                 return
         raise NetworkProblem("offline")
 
+    def doing(self, video: dict, what: str) -> None:
+        self.ui.now(video, what)
+        self.live(doing=what, video=video["id"], number=video["position"], title=video.get("title"))
+
+    def live(self, **what) -> None:
+        """For `yt2md status` in another window."""
+        pace = self.pace
+        self.store.live({**what, "run": self.run and self.run["run"], **({"done": pace.finished, "to_do": pace.total, "seconds_left": round(pace.left)} if pace else {})})
+
     # --- one video ---
 
     def fetch(self, video: dict) -> dict:
         saved = self.store.load_raw(video["id"])
         if saved and saved.get("lang") == self.lang:
             return saved
-        self.ui.now(video, "reading details")
+        self.doing(video, "reading details")
         raw = self.call(self.youtube.details, video["id"])
         video["title"] = raw["title"] or video.get("title")
         track, hidden = raw.pop("track"), raw.pop("captions_hidden", False)
-        self.ui.now(video, "reading captions")
+        self.doing(video, "reading captions")
         captions = None
         if track:
             try:
@@ -154,7 +166,7 @@ class Engine:
         if not captions:
             if not track and not hidden:
                 raise Unavailable("no_captions")  # there are none, so nobody else is asked for them
-            self.ui.now(video, "trying the backup tool")
+            self.doing(video, "trying the backup tool")
             try:
                 captions = self.call(self.youtube.backup, video["id"], raw["title"])
             except Unavailable:
@@ -215,7 +227,8 @@ class Engine:
         run["finished"] = False
         self.store.save(run)
 
-        pace = Pace(len(queue))
+        pace = self.pace = Pace(len(queue))
+        self.run = run
         code, missing, stuck, failures, refused = OK, 0, False, deque(maxlen=SAME_FAILURES), 0
         self.ui.begin(run, len(queue), pace)
         try:
@@ -283,7 +296,7 @@ class Engine:
                     code = BROKEN
                     break
                 if i < len(queue) and not fetched_before:
-                    self.ui.now(queue[i], "short pause, so YouTube stays friendly")
+                    self.doing(queue[i], "short pause, so YouTube stays friendly")
                     self.pause(random.uniform(*self.youtube.pause()) * self.slower)
                     pace.paused()
         except Interrupted:
@@ -295,6 +308,7 @@ class Engine:
         finally:
             if not stuck and not self.settle(run, shared, everything=True):
                 code = COMPUTER
+            self.store.live(None)
             run["finished"] = code in (OK, INCOMPLETE) and not store.counts(run)["left"]
             self.store.save(run)
         if code == OK and missing:
@@ -379,8 +393,9 @@ def write_video(run: dict, video: dict, raw: dict, shared: set[str]) -> None:
     content = render.video_file(raw, shared=frozenset() if first else shared)
     folder = Path(run["folder"])
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        store.write_file(folder / video["file"], content)
+        file = folder / video["file"]
+        file.parent.mkdir(parents=True, exist_ok=True)
+        store.write_file(file, content)
     except OSError as error:
         raise unwritable(folder, error) from error
     video.update(status=store.SAVED, hash=store.fingerprint(content))
@@ -392,3 +407,5 @@ def move(run: dict, folder: Path) -> None:
     for video in run["videos"].values():
         if video["status"] == store.SAVED:
             video["status"] = store.FETCHED
+            if Path(video["file"]).is_absolute():
+                video["file"] = Path(video["file"]).name
