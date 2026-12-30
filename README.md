@@ -461,8 +461,8 @@ partly seen:
   answered again. When it still refuses after that, yt2md stops and keeps its place.
 - **Not yet seen:** automatic captions, the backup tool, replies to comments, and several videos one
   after another. They are tested with data of the same form only.
-- **Not tried:** antivirus programs other than Windows' own, Smart App Control, and runs of hundreds of
-  real videos.
+- **Not tried:** any antivirus, as GitHub's computers tell Windows' own to skip everything, Smart App
+  Control, and runs of hundreds of real videos.
 
 On a Windows computer of your own, [`run.ps1`](cli/tests/windows/run.ps1) does all of this once, with real
 videos, and removes every trace of itself afterwards.
