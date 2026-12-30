@@ -375,7 +375,7 @@ and stop with code 2: a link with both a video and a playlist, and more than 200
 
 Inside: `runs/` (progress, and the folder you chose), `raw/` (one JSON file per video with what YouTube returned: captions with
 their times, and details), `logs/` (the last 20 runs), and the tool with its own Python. About
-300 MB in all. The variable `YT2MD_HOME` moves it. Nothing but `.md` files is put in the output folder.
+200 MB in all. The variable `YT2MD_HOME` moves it. Nothing but `.md` files is put in the output folder.
 
 **Installing** gets [uv](https://docs.astral.sh/uv/) from GitHub into that folder, uv gets Python from
 GitHub and the packages from PyPI, and `bin/` in that folder is added to the user's PATH. Nothing else
