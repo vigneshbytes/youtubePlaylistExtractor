@@ -39,6 +39,7 @@ def masked(said) -> str:
 @contextlib.contextmanager
 def step(name: str):
     begun, notes = time.time(), []
+    print(f"...  {name}", flush=True)
     try:
         yield notes.append
         good = True
@@ -276,7 +277,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("address")
     p.add_argument("source")
-    p.add_argument("--videos", type=int, default=5)
+    p.add_argument("--videos", type=int, default=3)
     a = p.parse_args()
     with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix="work-", ignore_cleanup_errors=True) as folder:
         main(a.address, a.source, a.videos, Path(folder))

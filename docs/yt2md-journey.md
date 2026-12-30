@@ -291,7 +291,7 @@ These, and most table rows above, are automated tests in `cli/tests`.
 | Gap | Fix |
 |---|---|
 | "Lecture 1 of 87" would duplicate every file in SurfSense when a playlist grows | Total removed; files never change once written |
-| Renumbering files when the order changes | Dropped; only the overview changes |
+| Renaming files when the order changes | Not needed: files carry the video's title, and only the overview has the order |
 | Hashtags at the start of a line make SurfSense cut the text there | Moved to a "Hashtags:" line without the `#` |
 | Long runs stopped by the computer sleeping | Kept awake while running |
 | Double-clicked window closing before an error can be read | Stays open until a key is pressed |

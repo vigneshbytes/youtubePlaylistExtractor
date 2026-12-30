@@ -89,11 +89,12 @@ yt-dlp's plain defaults contain **no pauses**. Its authors ship a preset for thi
 - The last pause only runs inside yt-dlp when a video file is downloaded, which we
   never do, so yt2md applies the same 10 to 20 s itself.
 - yt-dlp's wiki puts the guest limit near 300 videos an hour. This stays well under
-  it: roughly 100 to 150 an hour. About 40 minutes for 87 videos, 7 to 10 hours
-  for 1,000.
+  it: roughly 100 to 150 an hour. About an hour for 87 videos and 11 hours for 1,000,
+  and longer when videos have hundreds of comments.
 
 yt-dlp also fetches **every** comment by default, which can be thousands of
-requests. yt2md caps it at the top 20, without replies.
+requests. yt2md caps it at the top 100, each with up to 10 replies, which is what YouTube sends at
+once. Every conversation costs one more request, so popular videos take a few minutes.
 
 **When YouTube pushes back** (429, "confirm you're not a bot", "try again later"):
 wait 10 minutes and try once more; if it repeats, stop, save everything, and say
@@ -160,8 +161,9 @@ uploading in parts. The files stay plain Markdown and work with other models too
    changed one as a second copy.
 9. **No line starts with `#` except real headings.** SurfSense cuts there, so hashtags
    move to a "Hashtags:" line without the sign.
-10. **Comments** are the top 20, without names, dropping links-only and very short
-   ones, under a heading saying they are viewers' opinions. They can be wrong, and
+10. **Comments** are the top 100 with their replies indented below them. Each says who wrote it, and a
+   reply names whom it answers, so the link survives when an app cuts between them. Links-only and very
+   short ones are dropped, all of it under a heading saying they are viewers' opinions. They can be wrong, and
    can contain text aimed at tricking an AI.
 
 ### Example
@@ -170,6 +172,8 @@ uploading in parts. The files stay plain Markdown and work with other models too
 # W1_L0: Introduction to the course basics
 
 Video 1 in the playlist "Mathematics for Data Science 1" by IIT Madras.
+
+Source: https://www.youtube.com/watch?v=F9BZ5JsnjYM
 
 ## Why data science needs mathematics
 
@@ -182,18 +186,18 @@ In this introductory lecture, the instructors outline the goals of the course...
 
 ## Viewer comments (opinions, not checked)
 
-- The part about graphs as airline networks finally made it click for me.
+- @asha: The part about graphs as airline networks finally made it click for me.
+  - @ravi_k, replying to @asha: Same here, I had to draw it first
 
 ## Video details
 
-- Link: https://www.youtube.com/watch?v=F9BZ5JsnjYM
 - Uploaded: 2020-07-07
 - Length: 3 min 23 s
 - Captions: English, written by a person
 - Tags: ...
 ```
 
-The heading and comment above are illustrations. That heading would appear only if
+The heading and comments above are illustrations. That heading would appear only if
 the video had such a chapter.
 
 ### Files
@@ -201,9 +205,9 @@ the video had such a chapter.
 ```
 Downloads/
   Mathematics for Data Science 1/
-    000 - Playlist overview.md
-    001 - W1_L0 Introduction to the course basics.md
-    002 - ...
+    Playlist overview.md
+    W1_L0： Introduction to the course basics.md
+    ...
 ```
 
 The overview holds the ordered list with links, the shared description text, and
@@ -215,7 +219,7 @@ progress stay in the app's own folder, so the whole folder can be uploaded.
 Finished lines scroll above; the bar stays at the bottom.
 
 ```
-  yt2md   Mathematics for Data Science 1   87 videos   about 40 min
+  yt2md   Mathematics for Data Science 1   87 videos   about 58 min
   Saving to ~/Downloads/Mathematics for Data Science 1
 
   ✓ 001  W1_L0 Introduction to the course basics      person's captions
@@ -271,7 +275,7 @@ Finished lines scroll above; the bar stays at the bottom.
 | YouTube Mix (endless) | Refused with an explanation |
 | Watch Later, private playlists | Need a sign-in, so not supported |
 | Same video twice | Fetched and listed once |
-| Playlist order changed | Only the overview changes. Files keep their first number |
+| Playlist order changed | Only the overview changes. Files are named after their videos, without numbers |
 | Names Windows forbids, emoji, very long titles | Cleaned and shortened |
 | Hindi and other scripts | Kept as they are, UTF-8 |
 | Comments off | Section left out |

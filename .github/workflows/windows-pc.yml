@@ -18,15 +18,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: pipx install uv==0.14.0
-      - name: The whole journey
-        shell: pwsh
-        env:
-          PYTHONUTF8: "1"
-        run: >
-          uv run --no-project --python 3.13 --with pywinpty python cli/tests/windows/pc.py
-          https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}
-          "https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip#subdirectory=cli"
+      # The branch must be pushed: run.ps1 downloads it, as it does on a private computer.
+      - name: Everything run.ps1 does on a private computer
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -File cli\tests\windows\run.ps1 -Branch ${{ github.ref_name }}
   tests-on-windows-11:
     runs-on: windows-11-arm
     timeout-minutes: 15
