@@ -15,16 +15,16 @@ def test_a_playlist_becomes_a_folder(world):
     world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
     done = world.run(LINK, *NOW)
     assert done.code == 0, done.err
-    assert world.files() == [render.OVERVIEW, *(f"{n:03} - Lecture {n}.md" for n in range(1, 8))]
-    first = world.read("001 - Lecture 1.md")
-    assert first.startswith('# Lecture 1\n\nVideo 1 in the playlist "Maths: part 1" by Open College.\n\nThis is sentence 1 of lecture 1, and it')
+    assert world.files() == [*(f"Lecture {n}.md" for n in range(1, 8)), render.OVERVIEW]
+    first = world.read("Lecture 1.md")
+    assert first.startswith('# Lecture 1\n\nVideo 1 in the playlist "Maths: part 1" by Open College.\n\nSource: https://www.youtube.com/watch?v=vid00000001\n\nThis is sentence 1 of lecture 1, and it')
     assert "What lecture 1 is about." in first and "Join our degree" not in first and "first!" not in first
     overview = world.read(render.OVERVIEW)
     assert "Join our degree" in overview and "7. Lecture 7: https://www.youtube.com/watch?v=vid00000007" in overview
     start, end = done.event("start")[0], done.event("end")[0]
     assert (start["total"], start["to_do"], end["code"], end["saved"], end["left"]) == (7, 7, 0, 7, 0)
     video = done.event("video")[0]
-    assert (video["result"], video["captions"], video["source"], video["comments"], video["file"]) == ("saved", "person", "yt-dlp", 5, "001 - Lecture 1.md")
+    assert (video["result"], video["captions"], video["source"], video["comments"], video["file"]) == ("saved", "person", "yt-dlp", 5, "Lecture 1.md")
 
 
 def test_no_timestamps_reach_the_files(world):
@@ -32,7 +32,7 @@ def test_no_timestamps_reach_the_files(world):
     world.run(LINK, *NOW)
     for name in world.files():
         assert not re.search(r"\d:\d\d", world.read(name)), name
-    assert "\n## Second part\n" in world.read("001 - Lecture CHAPTERS 1.md")
+    assert "\n## Second part\n" in world.read("Lecture CHAPTERS 1.md")
 
 
 def test_every_way_a_video_can_be_missing(world):
@@ -50,7 +50,7 @@ def test_every_way_a_video_can_be_missing(world):
     assert "vid00000002" not in world.fetched()  # known to be private, so not asked for
     overview = world.read(render.OVERVIEW)
     assert "- Untitled video (video 2): private" in overview and "SILENT 6 (video 6): has no captions" in overview
-    assert "written by a person" in world.read("008 - BACKUP 8.md") and "automatic" in world.read("010 - AUTO 10.md")
+    assert "written by a person" in world.read("BACKUP 8.md") and "automatic" in world.read("AUTO 10.md")
     assert "counts 13, but lists 11" in done.err
 
 
@@ -75,7 +75,7 @@ def test_a_grown_playlist_adds_files_and_changes_none(world):
     assert done.code == 0 and world.fetched() == ["vid00000009", "vid00000007"]
     after = {n: world.read(n) for n in world.files()}
     assert {n: after[n] for n in before if n != render.OVERVIEW} == {n: t for n, t in before.items() if n != render.OVERVIEW}
-    assert {"001 - Lecture 9.md", "007 - Lecture 7.md"} <= set(after)
+    assert {"Lecture 9.md", "Lecture 7.md"} <= set(after)
     assert "## Saved earlier, no longer in the playlist\n\n- Lecture 6" in after[render.OVERVIEW]
 
 
@@ -97,7 +97,7 @@ def test_refused_once_waits_refused_again_stops_and_resumes(world):
     done = world.run("resume", *NOW)
     assert done.code == 4 and len(done.event("wait")) == 1
     assert done.event("end")[0]["saved"] == 2 and done.event("end")[0]["left"] == 2
-    assert world.files() == [render.OVERVIEW, "001 - Lecture 1.md", "002 - Lecture 2.md"]  # nothing finished is held back
+    assert world.files() == ["Lecture 1.md", "Lecture 2.md", render.OVERVIEW]  # nothing finished is held back
     world.youtube.blocks = 0
     done = world.run("resume", "--yes")
     assert done.code == 0 and "4 of 4 saved" in done.out
@@ -108,7 +108,7 @@ def test_refused_before_it_starts(world):
     world.playlist("Lecture 1")
     world.youtube.blocks = 99
     done = world.run(LINK, *NOW)
-    assert done.code == 4 and done.event("error")[0]["code"] == 4 and not (world.out / "Maths part 1").exists()
+    assert done.code == 4 and done.event("error")[0]["code"] == 4 and not (world.out / "Maths： part 1").exists()
 
 
 def test_internet_lost_and_back(world, monkeypatch):
@@ -134,7 +134,7 @@ def test_stops_when_youtube_changed_something(world):
     world.playlist("Lecture 0", *[f"BROKEN {n}" for n in range(1, 12)])
     done = world.run(LINK, "--yes")
     assert done.code == 1 and len(world.fetched()) == 6 and "yt2md update" in done.out
-    assert "001 - Lecture 0.md" in world.files()
+    assert "Lecture 0.md" in world.files()
 
 
 def test_disk_problem_stops_and_loses_nothing(world, monkeypatch):
@@ -166,7 +166,7 @@ def test_an_unexpected_error_keeps_what_was_done(world, monkeypatch):
     monkeypatch.setattr(world.youtube, "details", odd)
     done = world.run(LINK, *NOW)
     assert done.code == 1 and "ZeroDivisionError" in done.event("error")[0]["message"]
-    assert world.files() == [render.OVERVIEW, "001 - Lecture 1.md", "002 - Lecture 2.md"]
+    assert world.files() == ["Lecture 1.md", "Lecture 2.md", render.OVERVIEW]
     assert "surprise" in next((world.home / "logs").glob("*.log")).read_text()
 
 
@@ -192,21 +192,21 @@ def test_lost_progress_is_worked_out_from_the_files(world):
 
 
 def test_someone_elses_folder_is_left_alone(world):
-    (world.out / "Maths part 1").mkdir()
-    (world.out / "Maths part 1" / "notes.txt").write_text("mine")
+    (world.out / "Maths： part 1").mkdir()
+    (world.out / "Maths： part 1" / "notes.txt").write_text("mine")
     world.playlist("Lecture 1")
     world.run(LINK, *NOW)
-    assert world.files() == ["notes.txt"] and "001 - Lecture 1.md" in world.files("Maths part 1 (2)")
+    assert world.files() == ["notes.txt"] and "Lecture 1.md" in world.files("Maths： part 1 (2)")
 
 
 def test_a_deleted_file_stays_deleted_and_a_deleted_folder_comes_back(world):
     world.playlist("Lecture 1", "Lecture 2")
     world.run(LINK, *NOW)
-    (world.out / "Maths part 1" / "001 - Lecture 1.md").unlink()
+    (world.out / "Maths： part 1" / "Lecture 1.md").unlink()
     world.youtube.calls.clear()
     world.run(LINK, *NOW)
-    assert "001 - Lecture 1.md" not in world.files()
-    __import__("shutil").rmtree(world.out / "Maths part 1")
+    assert "Lecture 1.md" not in world.files()
+    __import__("shutil").rmtree(world.out / "Maths： part 1")
     world.run(LINK, *NOW)
     assert len(world.files()) == 3 and not world.fetched()
 
@@ -217,22 +217,22 @@ def test_another_folder_gets_every_file_without_youtube(world, tmp_path):
     world.youtube.calls.clear()
     done = world.run(LINK, *NOW, "--out", str(tmp_path / "Study"))
     assert done.code == 0 and not world.fetched()
-    assert len(list((tmp_path / "Study" / "Maths part 1").iterdir())) == 3 == len(world.files())
+    assert len(list((tmp_path / "Study" / "Maths： part 1").iterdir())) == 3 == len(world.files())
 
 
 def test_rebuild(world):
     world.playlist("Lecture 1", "Lecture 2")
     world.run(LINK, *NOW)
-    folder = world.out / "Maths part 1"
-    (folder / "001 - Lecture 1.md").write_text("my own notes")
-    (folder / "002 - Lecture 2.md").unlink()
+    folder = world.out / "Maths： part 1"
+    (folder / "Lecture 1.md").write_text("my own notes")
+    (folder / "Lecture 2.md").unlink()
     world.youtube.calls.clear()
     assert world.run("rebuild", str(folder)).code == 2
     done = world.run("rebuild", str(folder), "--yes", "--comments", "0")
     assert done.code == 0 and "Rebuilt 1 files. Kept 1 that you edited." in done.out and not world.youtube.calls
-    assert world.read("001 - Lecture 1.md") == "my own notes" and render.COMMENTS_HEADING not in world.read("002 - Lecture 2.md")
+    assert world.read("Lecture 1.md") == "my own notes" and render.COMMENTS_HEADING not in world.read("Lecture 2.md")
     world.run("rebuild", str(folder), "--yes")  # the choice about comments is remembered
-    assert render.COMMENTS_HEADING not in world.read("002 - Lecture 2.md")
+    assert render.COMMENTS_HEADING not in world.read("Lecture 2.md")
     assert world.run("rebuild", "/nowhere", "--yes").code == 2
 
 
@@ -250,7 +250,7 @@ def test_dry_run_saves_nothing(world, tmp_path):
     world.playlist("Lecture 1", "PRIVATE 2", "Lecture 3")
     done = world.run(LINK, *NOW, "--dry-run", "--out", str(tmp_path / "New"))
     assert done.code == 0 and [v["number"] for v in done.event("video")] == [1, 3] and done.event("video")[0]["result"] == "to_do"
-    assert done.event("start")[0]["seconds_estimate"] == 50 and done.event("start")[0]["folder"] is None
+    assert done.event("start")[0]["seconds_estimate"] == 80 and done.event("start")[0]["folder"] is None
     assert not (tmp_path / "New").exists() and not world.files() and not list((world.home / "runs").glob("*"))
 
 
@@ -265,7 +265,7 @@ def test_one_video(world):
     assert world.run(both, *NOW, "--video").code == 0
     world.youtube.calls.clear()
     world.run(both, *NOW, "--playlist")
-    assert world.files() == [render.OVERVIEW, "001 - Lecture 5.md"] and not world.fetched()  # saved data is shared
+    assert world.files() == ["Lecture 5.md", render.OVERVIEW] and not world.fetched()  # saved data is shared
 
 
 def test_several_links_and_the_worst_result(world):
@@ -357,3 +357,31 @@ def test_uv_messages_are_explained():
     assert "secure connection" in system.explain_uv("error: invalid peer certificate")
     assert "internet" in system.explain_uv("error sending request for url")
     assert "disk is full" in system.explain_uv("No space left on device (os error 28)")
+
+
+def test_the_file_name_is_the_title(world):
+    """Whatever the title holds, on the real disk of this system."""
+    titles = ["What is AI? | Lecture: 1", "C:\\temp \"quoted\" <b>*</b> 50/50 2", ".NET basics 3", "गणित का परिचय: भाग 4", "ما هو الذكاء؟ 5", "👩‍🔬 Science… 6",
+              "Same title 7", "x" * 97 + " 8", "Playlist overview 9", "Ends with dots... 10"]
+    world.playlist(*titles, *titles[6:7])
+    done = world.run(LINK, "--yes", "--json")
+    assert done.code == 0 and done.event("end")[0]["saved"] == 10
+    assert set(world.files()) == {"What is AI？ ｜ Lecture： 1.md", "C：⧹temp ＂quoted＂ ＜b＞＊＜⧸b＞ 50⧸50 2.md", "．NET basics 3.md", "गणित का परिचय： भाग 4.md", "ما هو الذكاء؟ 5.md",
+                                  "👩‍🔬 Science… 6.md", "Same title 7.md", "x" * 97 + " 8.md", "Playlist overview 9.md", "Ends with dots... 10.md", render.OVERVIEW}
+    for title in titles:
+        name = next(v["file"] for v in done.event("video") if v["title"] == title)
+        assert world.read(name).startswith(f"# {title}\n\n")
+
+
+def test_two_videos_with_one_title_both_get_a_file(world, monkeypatch):
+    world.playlist("Lecture 1", "Lecture 2", "Lecture 3")
+    details = world.youtube.details
+    monkeypatch.setattr(world.youtube, "details", lambda self, v: {**details(self, v), "title": "lecture" if v.endswith("2") else render.OVERVIEW[:-3] if v.endswith("3") else "Lecture"})
+    world.run(LINK, "--yes")
+    assert world.files() == ["Lecture.md", "Playlist overview (2).md", render.OVERVIEW, "lecture (2).md"]
+
+
+def test_hundreds_of_videos_in_one_go(world):
+    world.playlist(*(f"Lecture {n}" for n in range(1, 401)))
+    done = world.run(LINK, "--yes", "--all", "--json")
+    assert done.code == 0 and done.event("end")[0]["saved"] == 400 and len(world.files()) == 401

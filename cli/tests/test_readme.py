@@ -88,8 +88,11 @@ EXAMPLE = {
     "upload_date": "2026-05-01", "duration": 372, "tags": ["biology", "photosynthesis"],
     "description": "The first lecture on plants.\n0:00 What a plant needs\n2:10 Inside the leaf\n\nNotes: https://example.org/plants\n#Biology",
     "chapters": [{"start": 0, "title": "What a plant needs"}, {"start": 130, "title": "Inside the leaf"}],
-    "comments": [{"text": "The part about chlorophyll at 2:45 finally made sense to me"}, {"text": "first!"},
-                 {"text": "Small correction: some plants open their pores only at night"}],
+    "comments": [{"id": "1", "parent": "root", "author": "@maria-k", "owner": False, "text": "Why are leaves green at 2:45 and not black?"},
+                 {"id": "2", "parent": "1", "author": "@OpenCollege", "owner": True, "text": "Chlorophyll reflects green light and absorbs the rest."},
+                 {"id": "3", "parent": "1", "author": "@tom_l", "owner": False, "text": "That finally made sense to me"},
+                 {"id": "4", "parent": "root", "author": "@fast", "owner": False, "text": "first!"},
+                 {"id": "5", "parent": "root", "author": "@lena", "owner": False, "text": "Small correction: some plants open their pores only at night"}],
     "captions": {"kind": "person", "language": "English", "source": "yt-dlp", "cues": [
         [0, 1500, "[Music]"], [2000, 6000, "A plant makes its own food."], [6100, 11000, "It needs only three things:\nlight, water and air."],
         [131000, 136000, "The work happens in the leaf,"], [136100, 142000, "in tiny green parts called chloroplasts."]]},

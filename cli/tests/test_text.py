@@ -64,11 +64,33 @@ def test_adverts_are_found_once_most_videos_have_them():
     assert text.without_shared(["About 1", "", "JOIN our degree!"], keys) == ["About 1"]
 
 
-def test_comments_without_names_links_times_or_noise():
-    items = [{"text": t} for t in ("first", "Great explanation of vectors at 3:15, thank you", "https://spam.example buy now", "👍👍👍👍 👍 👍 👍",
-                                   "#1 lecture on this whole topic", "Great explanation of vectors at 9:59, thank you", "बहुत अच्छा समझाया सर धन्यवाद")]
-    assert text.comments(items, 20) == ["Great explanation of vectors, thank you", "No. 1 lecture on this whole topic", "बहुत अच्छा समझाया सर धन्यवाद"]
-    assert len(text.comments(items, 1)) == 1
+def said(text, id=None, parent="root", author="@someone", owner=False):
+    return {"id": id, "parent": parent, "author": author, "owner": owner, "text": text}
+
+
+def test_comments_without_links_times_or_noise():
+    items = [said(t) for t in ("first", "Great explanation of vectors at 3:15, thank you", "https://spam.example buy now", "👍👍👍👍 👍 👍 👍",
+                               "#1 lecture on this whole topic", "Great explanation of vectors at 9:59, thank you", "बहुत अच्छा समझाया सर धन्यवाद")]
+    assert [c["text"] for c in text.comments(items, 100)] == ["Great explanation of vectors, thank you", "#1 lecture on this whole topic", "बहुत अच्छा समझाया सर धन्यवाद"]
+    assert len(text.comments(items, 1)) == 1 and text.comments(items, 0) == []
+
+
+def test_replies_stay_below_what_they_answer():
+    made = render.video_file(raw(comments=[
+        said("Why?", "a", author="@maria-k"), said("Because the determinant is zero", "a1", "a", "@OpenCollege", True), said("@OpenCollege thanks", "a2", "a", "@tom_l"),
+        said("ah, so it has no inverse", "a3", "a1", "@maria-k"), said("It is 1/3.", "a4", "a", "@tom_l"),
+        said("Nobody answered this long comment", "b", author=None), said("lost reply without its comment", "x1", "gone")]))
+    assert made[made.index(render.COMMENTS_HEADING):made.index("## Video details")] == render.COMMENTS_HEADING + """
+
+- @maria-k: Why?
+  - @OpenCollege (channel owner), replying to @maria-k: Because the determinant is zero
+    - @maria-k, replying to @OpenCollege: ah, so it has no inverse
+  - @tom_l, replying to @maria-k: It is 1/3.
+
+- someone: Nobody answered this long comment
+
+"""
+    assert text.replies(text.comments([said("Why?", "a"), said("Because of that", "b", "a"), said("oh I see now", "c", "b")], 5)) == 2
 
 
 def raw(**more):
@@ -83,11 +105,12 @@ def test_a_bare_video_has_no_empty_parts():
 
 Video 1 in the playlist "Maths" by Open College.
 
+Source: https://www.youtube.com/watch?v=F9BZ5JsnjYM
+
 hash starts this line. And 10:30 was spoken.
 
 ## Video details
 
-- Link: https://www.youtube.com/watch?v=F9BZ5JsnjYM
 - Uploaded: 2020-07-07
 - Length: 3 min 23 s
 - Captions: English, written by a person
@@ -95,7 +118,7 @@ hash starts this line. And 10:30 was spoken.
 
 
 def test_only_headings_start_with_a_hash_whatever_the_video_says():
-    made = render.video_file(raw(description="## Fake heading\n# another\n#tag", comments=[{"text": "# a comment that looks like a heading"}],
+    made = render.video_file(raw(description="## Fake heading\n# another\n#tag", comments=[said("# a comment that looks like a heading")],
                                  chapters=[{"start": 0, "title": "## 0:00 Lines"}, {"start": 3, "title": "More\nlines"}], tags=["a", "b"]))
     headings = [line for line in made.splitlines() if line.startswith("#")]
     assert headings == ["# W1: Intro", "## Lines", "## More lines", "## Description", f"## {render.COMMENTS_HEADING}", "## Video details"]
@@ -103,8 +126,8 @@ def test_only_headings_start_with_a_hash_whatever_the_video_says():
 
 
 def test_order_puts_the_transcript_before_everything_else():
-    made = render.video_file(raw(description="About it", comments=[{"text": "I really liked this lecture"}]))
-    places = [made.index(part) for part in ("hash starts", "About it", "I really liked", "- Link:")]
+    made = render.video_file(raw(description="About it", comments=[said("I really liked this lecture")]))
+    places = [made.index(part) for part in ("Source: https://", "hash starts", "About it", "I really liked", "- Uploaded:")]
     assert places == sorted(places)
 
 

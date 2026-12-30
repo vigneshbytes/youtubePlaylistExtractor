@@ -46,7 +46,7 @@ def parser() -> argparse.ArgumentParser:
                                 allow_abbrev=False)
     p.add_argument("what", nargs="*", help=argparse.SUPPRESS)
     p.add_argument("--out", metavar="FOLDER", help="where the playlist's folder is created (default: Downloads)")
-    p.add_argument("--comments", metavar="N", type=int, help="top comments per video, 0 to 100 (default: 20)")
+    p.add_argument("--comments", metavar="N", type=int, help=f"top comments per video with their replies, 0 to 100 (default: {render.COMMENTS})")
     p.add_argument("--lang", metavar="CODE", help="another caption language, such as hi, if the video has it")
     p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet")
     p.add_argument("--all", action="store_true", help=f"confirms a run of more than {MANY} videos")
@@ -204,7 +204,7 @@ class App:
                     if not overwrite:
                         kept += 1
                         continue
-                amount = run.get("comments", 20)
+                amount = run.get("comments", render.COMMENTS)
                 try:
                     engine.write_video(run, video, raw, keys, amount)
                 except engine.StorageProblem as error:
@@ -357,14 +357,14 @@ class App:
 
     def playlist_folder(self, title: str, playlist_id: str) -> Path:
         base = self.base_folder()
-        name, extra = paths.safe_name(title, 80), 1
+        name, extra = paths.folder_name(title), 1
         while True:
             folder = base / (name if extra == 1 else f"{name} ({extra})")
             if not folder.exists() or (folder.is_dir() and (not any(folder.iterdir()) or belongs(folder, playlist_id))):
                 break
             extra += 1
         try:
-            paths.video_name(1, "x" * 40, folder)
+            paths.video_name("x" * 40, folder)
         except ValueError as error:
             raise Problem(5, str(error)) from None
         return folder
@@ -397,7 +397,7 @@ class App:
         if a.dry_run:
             return self.dry_run(run, queue)
 
-        comments = a.comments if a.comments is not None else run.get("comments", 20)
+        comments = a.comments if a.comments is not None else run.get("comments", render.COMMENTS)
         lang = a.lang or run.get("lang")
         run.update(comments=comments, lang=lang)
         youtube = self.make_youtube(self.home, comments=comments, lang=lang)
@@ -605,7 +605,7 @@ def adopt(run: dict, files: store.Store) -> None:
             content = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        found = re.search(r"^- Link: \S+[?&]v=([\w-]{11})$", content, re.M)
+        found = re.search(r"^Source: \S+[?&]v=([\w-]{11})$", content, re.M)
         if path.name != render.OVERVIEW and found and (video := run["videos"].get(found[1])):
             video.update(status=store.SAVED, reason=None, file=path.name, hash=store.fingerprint(content))
             if heading := re.match(r"# (.+)", content):

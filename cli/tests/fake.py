@@ -32,7 +32,7 @@ class FakeYouTube:
     offline: int = 0     # how many requests fail with no internet
     delay: float = 0.0
 
-    def __init__(self, home, *, comments=20, lang=None):
+    def __init__(self, home, *, comments=100, lang=None):
         self.comments, self.lang = comments, lang
 
     def _gate(self, what):
@@ -70,7 +70,11 @@ class FakeYouTube:
         track = None if "SILENT" in title or "HIDDEN" in title else {"kind": "automatic" if "AUTO" in title else "person", "n": n, "language": "English"}
         return {"id": vid, "title": title, "channel": "Open College", "upload_date": "2024-05-01", "duration": 203,
                 "description": f"What lecture {n} is about.\n0:00 Start\n1:20 Second part\n\n{ADVERT}", "tags": ["maths"], "chapters": chapters,
-                "comments": [{"text": f"The part about topic {i} at 1:0{i} finally made sense to me"} for i in range(5)][:self.comments] + [{"text": "first!"}],
+                "comments": [
+                    *({"id": f"c{i}", "parent": "root", "author": f"@viewer{i}", "owner": False,
+                       "text": f"The part about topic {i} at 1:0{i} finally made sense to me"} for i in range(min(5, self.comments))),
+                    {"id": "c0.a", "parent": "c0", "author": "@OpenCollege", "owner": True, "text": "Glad it helped you"},
+                    {"id": "c9", "parent": "root", "author": "@fast", "owner": False, "text": "first!"}],
                 "comments_asked": self.comments, "comments_failed": False, "track": track, "captions_hidden": "HIDDEN" in title}
 
     def captions(self, track):
@@ -104,6 +108,9 @@ if __name__ == "__main__":  # the real program with the stand-in, for tests that
     for key in ("plan", "blocks", "offline", "delay"):
         if key in settings:
             setattr(FakeYouTube, key, settings[key])
+    if "downloads" in settings:  # Windows does not ask the environment where it is
+        from yt2md import paths
+        paths.downloads = lambda: Path(settings["downloads"])
     fast(settings.get("online", True))
     if "between" in settings:
         engine.BETWEEN_VIDEOS = (settings["between"],) * 2

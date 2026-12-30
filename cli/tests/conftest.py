@@ -42,10 +42,10 @@ def world(tmp_path, monkeypatch, capsys):
             got = capsys.readouterr()
             return Result(code, got.out, got.err)
 
-        def files(self, folder="Maths part 1"):
+        def files(self, folder="Maths： part 1"):
             return sorted(p.name for p in (self.out / folder).iterdir()) if (self.out / folder).exists() else []
 
-        def read(self, name, folder="Maths part 1"):
+        def read(self, name, folder="Maths： part 1"):
             return (self.out / folder / name).read_text(encoding="utf-8")
 
         def fetched(self):

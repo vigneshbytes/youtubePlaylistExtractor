@@ -5,7 +5,7 @@ Two free tools for YouTube playlists:
 | | What it gives you | Where it runs |
 |---|---|---|
 | **[Playlist page](https://vigneshbytes.github.io/youtubePlaylistExtractor/)** | Every video link, copied all at once or in sets of 20 | In your browser, nothing to install |
-| **[yt2md](#yt2md)** | One clean `.md` file per video, with transcript, chapters, description and top comments, ready for SurfSense and other AI apps | On your Windows, Mac or Linux computer |
+| **[yt2md](#yt2md)** | One clean `.md` file per video, with transcript, chapters, description, comments and replies, ready for SurfSense and other AI apps | On your Windows, Mac or Linux computer |
 
 # yt2md
 
@@ -19,13 +19,14 @@ One `.md` file for each video, made from what its public YouTube page holds:
 
 | What | Where in the file |
 |---|---|
-| Title | First line |
+| Title | First line, and the file's name |
 | Playlist name, position in it, and channel | Line below the title |
+| **Link to the video** | Line below that |
 | **Transcript** in the language spoken, as normal paragraphs | Main part |
 | Chapters, if the video has them | Headings inside the transcript |
 | Description, without chapter times, lines of hashtags and text most of the playlist repeats | After the transcript |
-| Top 20 comments, text only | After the description |
-| Link, upload date and length | End |
+| Top 100 comments with up to 10 replies each, and who wrote them | After the description |
+| Upload date and length | End |
 | Language of the captions, and whether a person or YouTube's computer wrote them | End |
 | Tags and hashtags, up to 30 of each | End |
 
@@ -33,12 +34,15 @@ What a video does not have is left out, without an empty heading. A playlist als
 overview: every video with its link, what could not be saved and why, and the text repeated in
 the descriptions.
 
-A whole file looks like this. A real 19-minute lecture gave a file of about 4,300 words, or 25 KB.
+A whole file looks like this. Each reply is indented below the
+comment it answers, and names it.
 
 ```markdown
 # How plants make food
 
 Video 1 in the playlist "Biology for beginners" by Open College.
+
+Source: https://www.youtube.com/watch?v=abcdefghijk
 
 ## What a plant needs
 
@@ -56,12 +60,14 @@ Notes: https://example.org/plants
 
 ## Viewer comments (opinions, not checked)
 
-- The part about chlorophyll finally made sense to me
-- Small correction: some plants open their pores only at night
+- @maria-k: Why are leaves green and not black?
+  - @OpenCollege (channel owner), replying to @maria-k: Chlorophyll reflects green light and absorbs the rest.
+  - @tom_l, replying to @maria-k: That finally made sense to me
+
+- @lena: Small correction: some plants open their pores only at night
 
 ## Video details
 
-- Link: https://www.youtube.com/watch?v=abcdefghijk
 - Uploaded: 2026-05-01
 - Length: 6 min 12 s
 - Captions: English, written by a person
@@ -69,9 +75,9 @@ Notes: https://example.org/plants
 - Hashtags: Biology
 ```
 
-**Not saved:** the video, sound and pictures; numbers of views, likes and subscribers; who wrote a
-comment, when, and the replies; YouTube's machine translations; and anything only shown on screen, such as
-slides and equations. Times are left out of the files, and kept apart in the tool's own folder.
+**Not saved:** the video, sound and pictures; numbers of views, likes and subscribers; when a comment
+was written; comments that are only a link, emoji or a word or two; YouTube's machine translations; and
+anything only shown on screen, such as slides and equations. Times are left out of the files, and kept apart in the tool's own folder.
 
 **About your computer,** it reads the system and its version, the processor type and number of
 cores, memory, free disk space, and the versions of its own parts. These are shown to you and
@@ -152,7 +158,8 @@ Start small, with a playlist of about 5 videos.
 2. **Paste the link** of a playlist or a video and press Enter.
 3. **Choose where to save.** Press Enter for Downloads, or type another folder.
 4. **Wait.** The bar shows how far it is and how long is left. It pauses between videos
-   on purpose, so YouTube does not block you: about 40 minutes for 87 videos.
+   on purpose, so YouTube does not block you: about an hour for 87 videos, and longer when
+   they have hundreds of comments.
    yt2md keeps the computer awake, but closing a laptop's lid still pauses it. The first files
    appear after five videos.
 5. **Read the report.** It lists what was saved, what was skipped, and why.
@@ -162,10 +169,13 @@ You get a folder like this:
 ```
 Downloads/
   Mathematics for Data Science 1/
-    000 - Playlist overview.md
-    001 - W1_L0 Introduction to the course basics.md
-    002 - ...
+    Playlist overview.md
+    W1_L0： Introduction to the course basics.md
+    ...
 ```
+
+Each file is named after its video, so your computer sorts them by title. The order of the playlist
+is in the overview.
 
 **Add it to SurfSense:** in the Sources panel, choose **+ › Upload folder…** and pick
 that folder. For hundreds of videos, add them in parts.
@@ -181,7 +191,7 @@ that folder. For hundreds of videos, add them in parts.
 | See how far each playlist got | `yt2md status` |
 | Try skipped videos again too | `yt2md "LINK" --retry-skipped` |
 | Write the files again, without YouTube (then delete the old ones in SurfSense) | `yt2md rebuild "FOLDER"` |
-| Leave out comments | `yt2md "LINK" --comments 0` |
+| Leave out comments, which is much faster | `yt2md "LINK" --comments 0` |
 | Try only the first 5 videos | `yt2md "LINK" --limit 5` |
 | Check and repair the tool | `yt2md doctor` |
 | Update everything | `yt2md update` |
@@ -220,6 +230,7 @@ and paste what `yt2md doctor` shows. It names no person, computer or address.
   and the download sites when installing or updating.
 - **Personal study only.** Transcripts and comments belong to their authors. YouTube's
   terms restrict automated access, so using this is your own decision.
+- **Comments name people.** Keep the files to yourself: do not publish them.
 - **Mistakes:** automatic captions get names and formulas wrong, and comments can be wrong too.
 - **Private playlists** are not supported, because yt2md never signs in.
 
@@ -231,7 +242,7 @@ Everything needed to run yt2md without a person at the keyboard, and to know wha
 
 1. Run it on the **user's own computer**. YouTube blocks most cloud servers.
 2. Use `yt2md "LINK" --yes --json`. Always quote the link.
-3. A run takes about 25 seconds per video. Run it in the background and read its output;
+3. A run takes about 40 seconds per video. Run it in the background and read its output;
    do not stop it because it is quiet. Pauses are intended.
 4. Run one at a time. Never run several to go faster.
 5. On exit code 4, tell the user and stop. Do not retry in a loop.
@@ -258,7 +269,7 @@ Everything needed to run yt2md without a person at the keyboard, and to know wha
 | Option | Default | Meaning |
 |---|---|---|
 | `--out FOLDER` | Downloads | Where the playlist's folder is created. For a playlist saved before in another place, its files are written again here from saved data, the old ones stay, and yt2md goes on in the new folder |
-| `--comments N` | 20 | Top comments per video, 0 to 100. 0 leaves them out. Also for `rebuild`. Remembered for each playlist |
+| `--comments N` | 100 | Top comments per video, 0 to 100, each with up to 10 replies. 0 leaves them out. Also for `rebuild`. Remembered for each playlist |
 | `--lang CODE` | spoken language | Another caption language, such as `hi`, if the video has it |
 | `--limit N` | none | Only the first N videos not saved yet |
 | `--all` | off | Confirms a run of more than 200 videos. Remembered, so `resume` does not need it again |
@@ -292,8 +303,8 @@ Watch Later, Liked videos, private playlists, other websites.
 ### JSON output
 
 ```json
-{"event": "start", "run": "r12", "title": "Mathematics for Data Science 1", "total": 87, "to_do": 87, "folder": "/home/me/Downloads/Mathematics for Data Science 1", "seconds_estimate": 2175}
-{"event": "video", "number": 1, "id": "F9BZ5JsnjYM", "title": "W1_L0: ...", "result": "saved", "captions": "person", "source": "yt-dlp", "comments": 18, "file": "001 - W1_L0 ....md"}
+{"event": "start", "run": "r12", "title": "Mathematics for Data Science 1", "total": 87, "to_do": 87, "folder": "/home/me/Downloads/Mathematics for Data Science 1", "seconds_estimate": 3480}
+{"event": "video", "number": 1, "id": "F9BZ5JsnjYM", "title": "W1_L0: ...", "result": "saved", "captions": "person", "source": "yt-dlp", "comments": 34, "replies": 12, "file": "W1_L0： ....md"}
 {"event": "video", "number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only"}
 {"event": "wait", "reason": "youtube_refusing", "seconds": 600}
 {"event": "end", "run": "r12", "code": 3, "saved": 84, "skipped": 2, "listed": 1, "later": 0, "failed": 0, "left": 0, "total": 87, "missing": [{"number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only"}], "folder": "...", "log": "..."}
@@ -388,13 +399,17 @@ and `raw/`.
 |---|---|
 | `# Title` | Always |
 | One line: position, playlist, channel | Always; without the playlist for a single video |
+| `Source:` and the video's link | Always |
 | Transcript, under chapter headings if the video has chapters | Always |
 | `## Description` | If there is one |
 | `## Viewer comments (opinions, not checked)` | If there are any |
-| `## Video details`: link, upload date, length, captions, tags, hashtags | Always |
+| `## Video details`: upload date, length, captions, tags, hashtags | Always |
 
-- Names: `001 - Title.md`, numbered by position when first saved. `000 - Playlist overview.md`
-  lists every video with its link, the shared description text, and what is missing and why.
+- Names: `Title.md`, exactly as on YouTube. Windows forbids `< > : " / \ | ? *` in names, so these become
+  their wide twins, such as `？`, which look the same. A second video with the same title gets ` (2)`, and
+  a name too long for the system is cut. `Playlist overview.md` lists every video with its link, the shared description text, and what is missing and why.
+- Comments: `- @name: text`, and below it, indented, `- @other, replying to @name: text`. The video's own
+  channel is marked `(channel owner)`. A blank line separates one conversation from the next.
 - UTF-8, no YAML block, no timestamps, no empty sections.
 - A single video becomes `Title.md`, straight in the chosen folder, without an overview.
 - A file never changes once written, so a folder can be uploaded to SurfSense again: it skips files

@@ -217,20 +217,47 @@ def _key(line: str) -> str:
 
 # --- comments ---------------------------------------------------------------------------
 
-def comments(items: list[dict], limit: int) -> list[str]:
-    """The text only: no names. Leaves out links, repeats and very short ones."""
-    result: dict[str, str] = {}
+def comments(items: list[dict], limit: int) -> list[dict]:
+    """The top comments, each with its replies below it: {who, owner, text, replies}.
+    Leaves out links, repeats and very short ones, unless somebody answered them."""
+    below: dict[str, list[dict]] = {}
     for item in items if limit else ():
-        text = one_line(html.unescape(item.get("text") or ""))
-        text = re.sub(r"\s+([,.!?])", r"\1", " ".join(_SAID_TIME.sub(" ", text).split()))
-        words = _URL.sub(" ", text).split()
-        letters = sum(c.isalpha() for c in _URL.sub(" ", text))
-        dense = len(_NO_SPACES.findall(text))
-        if (len(words) < 4 and dense < 8) or letters < 12:
-            continue
-        if len(text) > 1500:
-            text = text[:1500].rsplit(" ", 1)[0] + " …"
-        result.setdefault(_key(text), no_hash(text))
+        below.setdefault(item.get("parent") or "root", []).append(item)
+
+    def thread(item: dict, *, reply: bool = False) -> dict | None:
+        replies = [r for i in below.get(item.get("id") or "", ()) if (r := thread(i, reply=True))]
+        said = _comment_text(item.get("text"))
+        if not said or not (replies or _says_something(said, reply=reply)):
+            return None
+        return {"who": one_line(item.get("author")) or "someone", "owner": bool(item.get("owner")), "text": said, "replies": replies}
+
+    result, seen = [], set()
+    for item in below.get("root", ()):
+        made = thread(item)
+        if made and (made["replies"] or _key(made["text"]) not in seen):
+            seen.add(_key(made["text"]))
+            result.append(made)
         if len(result) >= limit:
             break
-    return list(result.values())
+    return result
+
+
+def replies(threads: list[dict]) -> int:
+    return sum(1 + replies([t]) for thread in threads for t in thread["replies"])
+
+
+def _comment_text(text: str | None) -> str:
+    text = _SAID_TIME.sub(" ", one_line(html.unescape(text or "")))
+    text = re.sub(r"\s+([,.!?])", r"\1", " ".join(text.split()))
+    return text[:1500].rsplit(" ", 1)[0] + " …" if len(text) > 1500 else text
+
+
+def _says_something(text: str, *, reply: bool) -> bool:
+    """An answer may be shorter than a comment that stands alone."""
+    text = _URL.sub(" ", text)
+    words, letters = len(text.split()), sum(c.isalpha() for c in text)
+    if reply:
+        text = re.sub(r"(?<!\S)@\S+", " ", text)
+        words, letters = len(text.split()), sum(c.isalnum() for c in text)
+    dense = len(_NO_SPACES.findall(text))
+    return (words >= 3 and letters >= 6 or dense >= 4) if reply else (words >= 4 or dense >= 8) and letters >= 12

@@ -30,19 +30,25 @@ def test_path_is_added_once_and_removed_without_a_trace(tmp_path, monkeypatch, f
 
 
 @pytest.mark.parametrize("title, name", [
-    ("W1_L0: Maths | intro", "W1_L0 Maths intro"), ("a/b\\c:d", "a-b-c-d"), ('What? "Yes" <now>*', "What Yes now"), ("CON", "_CON"), ("nul.txt", "_nul.txt"),
-    ("...", "Untitled"), ("", "Untitled"), ("ends with dots...", "ends with dots"), ("\x1b[31mred\x07", "red"), ("tab\tnew\nline", "tab new line"),
-    ("गणित का परिचय", "गणित का परिचय"), ("👩‍🔬 Lab", "👩‍🔬 Lab"),
+    ("W1_L0: Maths | intro", "W1_L0： Maths ｜ intro"), ("a/b\\c:d", "a⧸b⧹c：d"), ('What? "Yes" <now>*', "What？ ＂Yes＂ ＜now＞＊"), ("CON", "_CON"), ("nul.txt", "_nul.txt"),
+    (".NET in 5 minutes", "．NET in 5 minutes"), ("", "Untitled"), (None, "Untitled"), ("ends with dots...", "ends with dots..."), ("\x1b[31mred\x07", "red"), ("tab\tnew\nline", "tab new line"),
+    ("गणित का परिचय", "गणित का परिचय"), ("👩‍🔬 Lab", "👩‍🔬 Lab"), ("ما هو الذكاء؟", "ما هو الذكاء؟"), ("100% of C# & more; [2024] {x} ~ `$HOME` 'q'!", "100% of C# & more; [2024] {x} ~ `$HOME` 'q'!"),
 ])
 def test_names_every_system_accepts(tmp_path, title, name):
     assert paths.safe_name(title) == name
     (tmp_path / f"{name}.md").write_text("x")
+    assert [p.name for p in tmp_path.iterdir()] == [f"{name}.md"]  # the system kept the name as it is
+    folder = paths.folder_name(title)
+    (tmp_path / folder).mkdir()
+    assert folder in [p.name for p in tmp_path.iterdir()]
 
 
 def test_long_names_fit(tmp_path):
+    longest = "Lecture " * 12 + "last"  # YouTube allows 100 characters
+    assert paths.video_name(longest, Path("C:/x")) == f"{longest}.md"
     for title in ("word " * 100, "गणित " * 100, "👩‍🔬" * 100):
-        file = tmp_path / paths.video_name(7, title, Path("C:/x"), 1200)
-        assert file.name.startswith("0007 - ") and len(file.name.encode()) < 255
+        file = tmp_path / paths.video_name(title, tmp_path)
+        assert len(file.name.encode()) < 255 or os.name == "nt"
         file.write_text("x")
 
 

@@ -18,7 +18,7 @@ log = logging.getLogger("yt2md")
 # Exit codes, as the README lists them.
 OK, BROKEN, BAD_INPUT, INCOMPLETE, BLOCKED, COMPUTER, STOPPED = 0, 1, 2, 3, 4, 5, 130
 
-SECONDS_PER_VIDEO = 25  # until there are real ones to go by
+SECONDS_PER_VIDEO = 40  # until there are real ones to go by
 BETWEEN_VIDEOS = (10, 20)  # as yt-dlp's `-t sleep` preset
 BEFORE_CAPTIONS = 5
 BLOCK_WAIT = 600
@@ -56,7 +56,7 @@ def online() -> bool:
 
 
 class Engine:
-    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, comments: int = 20, lang: str | None = None) -> None:
+    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, comments: int = render.COMMENTS, lang: str | None = None) -> None:
         self.store, self.youtube, self.ui, self.stop = files, youtube, ui, stop
         self.comments, self.lang = comments, lang
         self.block_waited = False
@@ -262,8 +262,9 @@ class Engine:
 
                 video.update(status=result, reason=reason, tried=time.time())
                 if result == store.FETCHED:
+                    said = text.comments(raw["comments"], self.comments)
                     video.update(title=raw["title"] or video.get("title"), reason=None, captions=raw["captions"]["kind"],
-                                 source=raw["captions"]["source"], comments=len(text.comments(raw["comments"], self.comments)),
+                                 source=raw["captions"]["source"], comments=len(said), replies=text.replies(said),
                                  file=file_name(run, video, raw))
                     shared.add(describe(raw))
                 else:
@@ -350,16 +351,15 @@ def describe(raw: dict) -> list[str]:
 
 
 def file_name(run: dict, video: dict, raw: dict) -> str:
-    """Decided once: a file keeps its first name and number."""
+    """The video's title. Decided once: a file keeps its first name."""
     if video.get("file"):
         return video["file"]
     folder = Path(run["folder"])
-    number = video["position"] if run["kind"] == "playlist" else None
     try:
-        name = paths.video_name(number, raw["title"] or video["id"], folder, len(run["videos"]))
+        name = paths.video_name(raw["title"] or video["id"], folder)
     except ValueError as error:
         raise StorageProblem(str(error)) from error
-    taken = {v.get("file", "").lower() for v in run["videos"].values()}
+    taken = {render.OVERVIEW.lower(), *(v.get("file", "").lower() for v in run["videos"].values())}
     stem, extra = name.removesuffix(".md"), 2
     while name.lower() in taken or (folder / name).exists():
         name, extra = f"{stem} ({extra}).md", extra + 1

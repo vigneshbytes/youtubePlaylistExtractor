@@ -95,7 +95,7 @@ def raw(i: int, title: str, said: str, language: str = "English") -> dict:
         cues.append([n * 400, n * 400 + 3100, " ".join(words[n:n + 8])])
     return {"id": f"lecture{i:04}", "title": f"L{i + 1}: {title}", "channel": "Open College", "upload_date": "2024-01-01",
             "duration": len(words) // 2, "description": ADVERT, "tags": ["science", "lecture"], "chapters": [],
-            "comments": [{"text": c} for c in ("Thank you so much for this wonderful and clear lecture, sir", "Who else is watching this one day before the exam",
+            "comments": [{"id": c, "parent": "root", "author": "@viewer", "text": c} for c in ("Thank you so much for this wonderful and clear lecture, sir", "Who else is watching this one day before the exam",
                                                "The best explanation of this topic I have ever seen on this site", "Please upload the next part as soon as you can")],
             "captions": {"kind": "person", "language": language, "source": "yt-dlp", "cues": cues}}
 

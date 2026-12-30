@@ -6,6 +6,8 @@ import re
 import sysconfig
 from pathlib import Path
 
+from yt2md.render import COMMENTS, REPLIES
+
 log = logging.getLogger("yt2md")
 
 
@@ -77,7 +79,7 @@ class _Listener:
 
 
 class YouTube:
-    def __init__(self, home: Path, *, comments: int = 20, lang: str | None = None) -> None:
+    def __init__(self, home: Path, *, comments: int = COMMENTS, lang: str | None = None) -> None:
         self.home = home
         self.comments = comments
         self.lang = lang.lower() if lang else None
@@ -158,8 +160,8 @@ class YouTube:
             writesubtitles=True, writeautomaticsub=True,
             extractor_args={"youtube": {
                 "skip": ["translated_subs"], "comment_sort": ["top"],
-                # Asks for a few more than needed: short ones and links are left out later.
-                "max_comments": [str(min(self.comments * 2, 100)), "all", "0"]}})
+                # In all, comments, replies, replies to one comment.
+                "max_comments": ["all", str(self.comments), "all", str(REPLIES)]}})
         if not info:
             raise Unavailable("unknown", "yt-dlp returned nothing")
         status = info.get("live_status")
@@ -177,7 +179,8 @@ class YouTube:
             "upload_date": _date(info), "duration": info.get("duration"),
             "description": info.get("description"), "tags": info.get("tags") or [],
             "chapters": [{"start": c.get("start_time"), "title": c.get("title")} for c in info.get("chapters") or []],
-            "comments": [{"text": c.get("text")} for c in info.get("comments") or [] if c.get("parent", "root") == "root"],
+            "comments": [{"id": c.get("id"), "parent": c.get("parent") or "root", "author": c.get("author"),
+                          "owner": bool(c.get("author_is_uploader")), "text": c.get("text")} for c in info.get("comments") or []],
             "comments_asked": self.comments, "comments_failed": bool(problem),
             "track": choose_track(info, self.lang),
             # yt-dlp says so when YouTube has captions but would not hand them over.

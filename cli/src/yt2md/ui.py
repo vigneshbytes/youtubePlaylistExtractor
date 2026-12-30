@@ -156,7 +156,8 @@ def report(run: dict, code: int, tried: list[dict], problem: str, seconds: float
         person = sum(v.get("captions") == "person" for v in good)
         rows = [("Written by a person", person), ("Automatic captions", len(good) - person),
                 ("With the backup tool", sum(v.get("source") == "youtube-transcript-api" for v in good)),
-                ("Comments", sum(v.get("comments") or 0 for v in good))]
+                ("Comments", sum(v.get("comments") or 0 for v in good)),
+                ("Replies to them", sum(v.get("replies") or 0 for v in good))]
         lines += [f"  {name:<22}{count:>6,}" for name, count in rows if count]
     missing = unsaved(run)
     if missing:
@@ -295,7 +296,7 @@ class Json(Plain):
 
     def video(self, video: dict) -> None:
         saved = video["status"] in (store.FETCHED, store.SAVED)
-        extra = {k: video.get(k) for k in (("captions", "source", "comments", "file") if saved else ("reason",))}
+        extra = {k: video.get(k) for k in (("captions", "source", "comments", "replies", "file") if saved else ("reason",))}
         self.emit("video", number=video["position"], id=video["id"], title=video.get("title"),
                   result="saved" if saved else video["status"], **extra)
 

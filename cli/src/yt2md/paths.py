@@ -72,24 +72,31 @@ def short(path: Path | str) -> str:
         return str(path)
 
 
-def safe_name(title: str, limit: int = 100) -> str:
-    """A name Windows, macOS and Linux all accept."""
-    name = text.one_line(title).replace(": ", " ").replace("/", "-").replace("\\", "-").replace(":", "-")
-    name = re.sub(r'[<>"|?*]', "", name)
-    name = " ".join(name.split())[:limit]
-    while len(name.encode("utf-8")) > 200:  # most systems allow 255 bytes in all
-        name = name[:-1]
-    name = name.strip(" .\u200c\u200d")
+# Windows forbids these in names. Their wide twins look the same, so a name still reads like the title.
+_TWINS = str.maketrans({"<": "＜", ">": "＞", ":": "：", '"': "＂", "/": "⧸", "\\": "⧹", "|": "｜", "?": "？", "*": "＊"})
+
+
+def safe_name(title: str | None, limit: int = 100) -> str:
+    """The title itself, as a name Windows, macOS and Linux all accept."""
+    name = text.one_line(title).translate(_TWINS)
+    if name.startswith("."):
+        name = "．" + name[1:]  # a dot in front would hide the file on macOS and Linux
+    while len(name.encode("utf-16-le")) > 2 * limit or (os.name != "nt" and len(name.encode("utf-8")) > 240):
+        name = name[:-1]  # Windows counts characters up to 260 for a whole path, the others bytes up to 255
+    name = name.strip(" \u200c\u200d")
     if _RESERVED.match(name):
         name = "_" + name
     return name or "Untitled"
 
 
-def video_name(number: int | None, title: str, folder: Path, total: int = 0) -> str:
-    prefix = f"{number:0{max(3, len(str(total)))}d} - " if number is not None else ""
-    limit = 100
-    if os.name == "nt":  # 260 characters for the whole path, on most computers
-        limit = min(limit, 255 - len(str(folder)) - len(prefix) - 16)
+def folder_name(title: str | None) -> str:
+    return safe_name(title, 80).rstrip(". ") or "Untitled"  # Windows drops dots at the end of a folder's name
+
+
+def video_name(title: str | None, folder: Path) -> str:
+    limit = 200
+    if os.name == "nt":
+        limit = min(limit, 255 - len(str(folder)) - 16)
         if limit < 15:
             raise ValueError("That folder's path is too long for Windows. Choose one closer to the drive, such as D:\\Study.")
-    return f"{prefix}{safe_name(title, limit)}.md"
+    return f"{safe_name(title, limit)}.md"

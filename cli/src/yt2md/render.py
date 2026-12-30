@@ -4,8 +4,11 @@ import re
 
 from yt2md import text
 
+COMMENTS = 100  # the most YouTube comments a file holds, replies not counted
+REPLIES = 10  # for each comment: as many as YouTube sends at once
+
 COMMENTS_HEADING = "Viewer comments (opinions, not checked)"
-OVERVIEW = "000 - Playlist overview.md"
+OVERVIEW = "Playlist overview.md"
 REASONS = {
     "private": "private",
     "deleted": "deleted or unavailable",
@@ -26,7 +29,7 @@ def video_url(video_id: str) -> str:
 
 
 def video_file(raw: dict, *, number: int | None = None, playlist: str | None = None,
-               shared: set[str] = frozenset(), comments: int = 20) -> str:
+               shared: set[str] = frozenset(), comments: int = COMMENTS) -> str:
     title = text.heading(raw.get("title")) or raw["id"]
     channel = text.one_line(raw.get("channel"))
     by = f" by {channel}" if channel else ""
@@ -35,7 +38,7 @@ def video_file(raw: dict, *, number: int | None = None, playlist: str | None = N
     else:
         context = f"A YouTube video{by}."
     chapters = usable_chapters(raw.get("chapters"))
-    blocks = [f"# {title}", context, *transcript(raw["captions"]["cues"], chapters)]
+    blocks = [f"# {title}", context, f"Source: {video_url(raw['id'])}", *transcript(raw["captions"]["cues"], chapters)]
 
     lines = text.description_lines(raw.get("description"), [c["title"] for c in chapters])
     lines = text.without_shared(lines, shared)
@@ -44,7 +47,7 @@ def video_file(raw: dict, *, number: int | None = None, playlist: str | None = N
 
     said = text.comments(raw.get("comments") or [], comments)
     if said:
-        blocks += [f"## {COMMENTS_HEADING}", "\n".join(f"- {c}" for c in said)]
+        blocks += [f"## {COMMENTS_HEADING}", *("\n".join(comment_lines(c)) for c in said)]
 
     blocks += ["## Video details", "\n".join(details(raw))]
     return "\n\n".join(blocks) + "\n"
@@ -76,10 +79,19 @@ def transcript(cues: list, chapters: list[dict]) -> list[str]:
     return blocks
 
 
+def comment_lines(comment: dict, depth: int = 0, above: str | None = None) -> list[str]:
+    """A reply is indented and names whom it answers, so it is clear even when an app cuts between them."""
+    who = comment["who"] + (" (channel owner)" if comment["owner"] else "") + (f", replying to {above}" if above else "")
+    lines = [f"{'  ' * depth}- {who}: {comment['text']}"]
+    for reply in comment["replies"]:
+        lines += comment_lines(reply, depth + 1, comment["who"])
+    return lines
+
+
 def details(raw: dict) -> list[str]:
     captions = raw["captions"]
     kind = "written by a person" if captions["kind"] == "person" else "automatic"
-    lines = [f"- Link: {video_url(raw['id'])}"]
+    lines = []
     if raw.get("upload_date"):
         lines.append(f"- Uploaded: {raw['upload_date']}")
     if raw.get("duration"):

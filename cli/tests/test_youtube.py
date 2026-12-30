@@ -97,13 +97,16 @@ INFO = {"title": "W1_L0", "channel": "IIT Madras", "timestamp": 1594080000, "dur
 
 def test_details(ytdlp):
     ytdlp["info"] = dict(INFO)
-    ytdlp["comments"] = lambda: {"comments": [{"text": "good", "author": "Somebody", "parent": "root"}, {"text": "reply", "parent": "abc"}]}
+    ytdlp["comments"] = lambda: {"comments": [
+        {"id": "a", "text": "good", "author": "@somebody", "parent": "root", "like_count": 5, "author_id": "UC123", "author_url": "https://x"},
+        {"id": "a.b", "text": "reply", "author": "@iit", "author_is_uploader": True, "parent": "a"}]}
     got = ytdlp["youtube"].details(VIDEO)
     assert got["upload_date"] == "2020-07-07" and got["chapters"] == [{"start": 0.0, "title": "Intro"}] and got["track"]["code"] == "en"
-    assert got["comments"] == [{"text": "good"}] and "Somebody" not in json.dumps(got)  # no names are kept, not even in the raw data
+    assert got["comments"] == [{"id": "a", "parent": "root", "author": "@somebody", "owner": False, "text": "good"},
+                               {"id": "a.b", "parent": "a", "author": "@iit", "owner": True, "text": "reply"}]  # and nothing else about people
     options = ytdlp["options"]
     assert options["skip_download"] and options["sleep_interval_requests"] == 0.75 and options["getcomments"]
-    assert options["extractor_args"]["youtube"]["max_comments"] == ["40", "all", "0"]
+    assert options["extractor_args"]["youtube"]["max_comments"] == ["all", "20", "all", "10"]
 
 
 def test_refused_means_no_further_questions(ytdlp):
