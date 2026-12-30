@@ -108,7 +108,7 @@ def test_killed_or_power_cut_loses_nothing_finished(tmp_path):
     t.kill()
     t.end()
     t = Program(tmp_path, "resume", "--yes")
-    t.expect("3 of 6 videos to get").expect("6 of 6 saved")
+    t.expect(" of 6 videos to get").expect("6 of 6 saved")  # how many depends on how fast it was killed
     assert t.end() == 0 and len(t.files) == 7 and not list((t.home / "Downloads").rglob("*.tmp"))
 
 

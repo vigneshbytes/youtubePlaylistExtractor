@@ -15,7 +15,11 @@ class Terminal:
 
     if os.name == "nt":
         def _start(self, command, env, cwd, columns, rows):
+            import shutil
+
             from winpty import PtyProcess
+            env = {k.upper(): v for k, v in env.items()}  # Windows does not mind, winpty does
+            command[0] = shutil.which(command[0], path=env["PATH"]) or command[0]
             self.process = PtyProcess.spawn(command, cwd=cwd and str(cwd), env=env, dimensions=(rows, columns))
             self.pid, self._said = self.process.pid, queue.Queue()
 

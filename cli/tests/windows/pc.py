@@ -52,8 +52,8 @@ def step(name: str):
 # --- looking at this computer ---
 
 def powershell(line: str) -> str:
-    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + line],
-                          capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+    done = subprocess.run(["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + line],
+                          capture_output=True, encoding="utf-8", errors="replace", timeout=120, env=new_terminal())
     return done.stdout.strip()
 
 
