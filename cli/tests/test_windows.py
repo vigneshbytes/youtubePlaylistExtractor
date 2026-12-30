@@ -12,7 +12,7 @@ import pytest
 if os.name != "nt":
     pytest.skip("only for Windows", allow_module_level=True)
 
-from conftest import LINK
+from conftest import LINK, PL
 from test_terminal import Program
 from yt2md import paths, render, system
 
@@ -111,7 +111,8 @@ def small_disk(tmp_path):
 @needs_admin
 def test_a_full_disk_then_a_drive_pulled_out(tmp_path, small_disk):
     unplug, plug = small_disk
-    t = Program(tmp_path, LINK, "--out", "Y:\\", delay=0.2)
+    t = Program(tmp_path, LINK, "--out", "Y:\\", delay=0.2,  # long enough for Windows to let the drive go
+                plan={PL: {"title": "Maths", "videos": [f"Lecture {n}" for n in range(1, 41)]}})
     t.expect("Now: 002")
     filler = open("Y:/filler", "wb")
     for size in (1 << 20, 1 << 12, 1 << 9):
@@ -131,7 +132,7 @@ def test_a_full_disk_then_a_drive_pulled_out(tmp_path, small_disk):
     unplug()
     t.expect("Cannot write to", 30).expect("Fix it and press Enter")
     plug()
-    t.type().expect("6 of 6 saved", 30).expect("Folder: Y:\\Maths")
+    t.type().expect("40 of 40 saved", 60).expect("Folder: Y:\\Maths")
     assert t.end() == 0
-    assert sorted(p.name for p in Path("Y:/Maths").iterdir()) == [*(f"Lecture {n}.md" for n in range(1, 7)), render.OVERVIEW]
+    assert sorted(p.name for p in Path("Y:/Maths").iterdir()) == [*(f"Lecture {n}.md" for n in sorted(range(1, 41), key=str)), render.OVERVIEW]
     assert all(p.stat().st_size > 200 for p in Path("Y:/Maths").iterdir())
