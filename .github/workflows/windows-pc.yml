@@ -24,7 +24,7 @@ jobs:
         run: powershell -Command "Set-ExecutionPolicy Restricted -Scope CurrentUser -Force -ErrorAction SilentlyContinue; Get-ExecutionPolicy -List"
       - name: Everything run.ps1 does on a private computer
         shell: cmd
-        run: powershell -ExecutionPolicy Bypass -File cli\tests\windows\run.ps1 -Branch ${{ github.ref_name }}
+        run: powershell -ExecutionPolicy Bypass -File cli\tests\windows\run.ps1 -Version ${{ github.sha }}
   tests-on-windows-11:
     runs-on: windows-11-arm
     timeout-minutes: 15

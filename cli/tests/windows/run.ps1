@@ -5,7 +5,7 @@
 # Everything the test needs, its own Python included, goes into one folder: %USERPROFILE%\yt2md-test.
 # yt2md itself is installed where it always goes, used, and uninstalled. No administrator rights.
 # Reads no personal files, takes no pictures, touches no clipboard, and masks the names of user and computer.
-param([int]$Videos = 3, [string]$Branch = 'local-extraction')
+param([int]$Videos = 3, [string]$Version = 'local-extraction')
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -40,7 +40,7 @@ try {
   foreach ($name in $settings.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name); Set-Item "env:$name" $settings[$name] }
 
   Write-Host 'Getting the code and what the test needs'
-  Invoke-WebRequest -UseBasicParsing "$repository/archive/refs/heads/$Branch.zip" -OutFile "$folder\code.zip"
+  Invoke-WebRequest -UseBasicParsing "$repository/archive/$Version.zip" -OutFile "$folder\code.zip"
   Expand-Archive "$folder\code.zip" "$folder\code"
   $code = (Get-ChildItem "$folder\code" -Directory)[0].FullName
   Invoke-WebRequest -UseBasicParsing 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip' -OutFile "$folder\uv.zip"
@@ -58,7 +58,7 @@ try {
   Write-Host "`nPart 2: installing, using and removing yt2md as a person does (10 to 20 minutes, with long pauses on purpose)`n"
   Set-Location "$folder\work"
   & $uv run --quiet --no-project --managed-python --python $python --with pywinpty python "$code\cli\tests\windows\pc.py" `
-    "https://raw.githubusercontent.com/vigneshbytes/youtubePlaylistExtractor/$Branch" "$repository/archive/refs/heads/$Branch.zip#subdirectory=cli" --videos $Videos
+    "https://raw.githubusercontent.com/vigneshbytes/youtubePlaylistExtractor/$Version" "$repository/archive/$Version.zip#subdirectory=cli" --videos $Videos
   if ($LASTEXITCODE) { $good = $false }
 }
 catch { $good = $false; Write-Host "`nThe test itself failed: $($_.Exception.Message)" }

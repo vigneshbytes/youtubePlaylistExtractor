@@ -138,6 +138,24 @@ def in_window(pid: int, keys: str) -> None:
         print(line[:count.value].rstrip())
 
 
+def checked(file: Path) -> str:
+    """The form the README promises, in a file made from a real video."""
+    said = file.read_text(encoding="utf-8")
+    lines = said.splitlines()
+    assert lines[0].startswith("# ")
+    if file.name == "Playlist overview.md":
+        return f"{file.name}: {len(re.findall(r'^[0-9]+[.] .*watch[?]v=', said, re.M))} videos listed"
+    title = lines[0][2:]
+    twins = str.maketrans('<>:"/\\|?*', "＜＞：＂⧸⧹｜？＊")
+    assert file.stem == title.translate(twins), f"{file.name} is not {title}"
+    assert re.fullmatch(r"Source: https://www[.]youtube[.]com/watch[?]v=[\w-]{11}", lines[4]), lines[:6]
+    comments = said[said.index("## Viewer comments"):said.index("## Video details")] if "## Viewer comments" in said else ""
+    top, replies = re.findall(r"^- (\S+)", comments, re.M), re.findall(r"^ +- (\S+?)(?: \(channel owner\))?, replying to \S+: ", comments, re.M)
+    assert len(top) <= 100 and "someone:" not in top
+    words = len(re.split(r"\n## (?:Description|Viewer comments|Video details)", said)[0].split())
+    return f"{file.name}: {file.stat().st_size / 1000:.0f} KB, {words} words spoken, {len(top)} comments, {len(replies)} replies"
+
+
 def until(check, seconds: float = 30):
     end = time.time() + seconds
     while time.time() < end:
@@ -228,8 +246,10 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                     t.expect("Q = leave", 5).type("q")
             code = t.end(60)
             files = sorted(p for p in out.rglob("*.md"))
-            note(f"exit code {code}, refused by YouTube: {refused}, files: {[(p.name, p.stat().st_size) for p in files]}")
+            note(f"exit code {code}, refused by YouTube: {refused}, {len(files)} files")
             assert refused or len(files) == videos + 1, seen[-1200:]
+            for file in files:
+                note(checked(file))
 
         if not refused:
             with step("Automatic captions and the backup tool, with the real YouTube") as note:
