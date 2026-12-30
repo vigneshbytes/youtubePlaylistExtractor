@@ -169,6 +169,10 @@ class Engine:
 
     def write_ready(self, run: dict, shared: text.SharedLines, *, everything: bool) -> None:
         ready = [v for v in run["videos"].values() if v["status"] == store.FETCHED]
+        for video in ready:
+            # Here, not while fetching: the folder may be out of reach, and this is where a person is asked.
+            if not video.get("file"):
+                video["file"] = file_name(run, video)
         have = sum(v["status"] in (store.FETCHED, store.SAVED) for v in run["videos"].values())
         if not ready or (not everything and have < HOLD):
             return
@@ -264,18 +268,17 @@ class Engine:
                 if result == store.FETCHED:
                     said = text.comments(raw["comments"], self.comments)
                     video.update(title=raw["title"] or video.get("title"), reason=None, captions=raw["captions"]["kind"],
-                                 source=raw["captions"]["source"], comments=len(said), replies=text.replies(said),
-                                 file=file_name(run, video, raw))
+                                 source=raw["captions"]["source"], comments=len(said), replies=text.replies(said))
                     shared.add(describe(raw))
                 else:
                     missing += 1
                 self.store.save(run)
                 pace.done()
                 i += 1
-                self.ui.video(video)
                 if not self.settle(run, shared, everything=False):
                     code, stuck = COMPUTER, True
                     break
+                self.ui.video(video)
 
                 failures.append(signature(self.last_problem) if result == store.FAILED and reason == "unknown" else None)
                 if len(failures) == SAME_FAILURES and None not in failures and len(set(failures)) == 1:
@@ -350,20 +353,26 @@ def describe(raw: dict) -> list[str]:
     return text.description_lines(raw.get("description"), [c["title"] for c in render.usable_chapters(raw.get("chapters"))])
 
 
-def file_name(run: dict, video: dict, raw: dict) -> str:
+def file_name(run: dict, video: dict) -> str:
     """The video's title. Decided once: a file keeps its first name."""
-    if video.get("file"):
-        return video["file"]
     folder = Path(run["folder"])
+    taken = {render.OVERVIEW.lower(), *((v.get("file") or "").lower() for v in run["videos"].values())}
     try:
-        name = paths.video_name(raw["title"] or video["id"], folder)
+        name = paths.video_name(video.get("title") or video["id"], folder)
+        stem, extra = name.removesuffix(".md"), 2
+        while name.lower() in taken or (folder / name).exists():
+            name, extra = f"{stem} ({extra}).md", extra + 1
     except ValueError as error:
         raise StorageProblem(str(error)) from error
-    taken = {render.OVERVIEW.lower(), *(v.get("file", "").lower() for v in run["videos"].values())}
-    stem, extra = name.removesuffix(".md"), 2
-    while name.lower() in taken or (folder / name).exists():
-        name, extra = f"{stem} ({extra}).md", extra + 1
+    except OSError as error:
+        raise unwritable(folder, error) from error
     return name
+
+
+def unwritable(folder: Path, error: OSError) -> StorageProblem:
+    full = error.errno == 28 or getattr(error, "winerror", None) == 112
+    return StorageProblem("The disk is full. Free some space first." if full else
+                          f"Cannot write to {paths.short(folder)}: {error.strerror or error}.")
 
 
 def write_video(run: dict, video: dict, raw: dict, shared: set[str], comments: int) -> None:
@@ -374,9 +383,7 @@ def write_video(run: dict, video: dict, raw: dict, shared: set[str], comments: i
         folder.mkdir(parents=True, exist_ok=True)
         store.write_file(folder / video["file"], content)
     except OSError as error:
-        full = error.errno == 28 or getattr(error, "winerror", None) == 112
-        raise StorageProblem("The disk is full. Free some space first." if full else
-                             f"Cannot write to {paths.short(folder)}: {error.strerror or error}.") from error
+        raise unwritable(folder, error) from error
     video.update(status=store.SAVED, hash=store.fingerprint(content))
 
 

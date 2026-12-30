@@ -385,3 +385,71 @@ def test_hundreds_of_videos_in_one_go(world):
     world.playlist(*(f"Lecture {n}" for n in range(1, 401)))
     done = world.run(LINK, "--yes", "--all", "--json")
     assert done.code == 0 and done.event("end")[0]["saved"] == 400 and len(world.files()) == 401
+
+
+def test_a_drive_that_goes_away_while_a_name_is_chosen(world, monkeypatch):
+    """Windows fails even the question whether a file exists, when its drive was just pulled out."""
+    world.playlist(*(f"Lecture {n}" for n in range(1, 8)))
+    exists, gone = Path.exists, []
+
+    def asked(path, **more):
+        if path.name == "Lecture 3.md" or gone and world.out in path.parents:
+            gone.append(path)
+            raise OSError(1167, "The device is not connected")
+        return exists(path, **more)
+    monkeypatch.setattr(Path, "exists", asked)
+    done = world.run(LINK, "--yes", "--json")
+    monkeypatch.setattr(Path, "exists", exists)
+    assert done.code == 5 and "Cannot write to" in done.event("end")[0]["message"], done.out + done.err
+    done = world.run("resume", "--yes", "--json")
+    assert done.code == 0 and done.event("end")[0]["saved"] == 7 and len(world.files()) == 8
+    assert len(world.fetched()) == 7  # what was fetched before is not fetched again
+
+
+def test_a_drive_that_goes_away_at_any_moment(world, monkeypatch):
+    """Every time the folder is touched, once each, is the moment the drive disappears."""
+    import builtins
+    import logging
+    import os
+    import shutil
+    titles = [f"Lecture {n}" for n in range(1, 8)]
+    touched, gone_at = 0, 0
+
+    def may_go(real, *, which=0):
+        def wrapped(*args, **more):
+            nonlocal touched
+            if world.out in Path(str(args[which])).parents and str(args[which]) != str(world.out):
+                touched += 1
+                if gone_at and touched >= gone_at:
+                    raise OSError(1167, "The device is not connected")
+            return real(*args, **more)
+        return wrapped
+
+    def run(*args):
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "exists", may_go(Path.exists))
+            patch.setattr(Path, "mkdir", may_go(Path.mkdir))
+            patch.setattr(Path, "unlink", may_go(Path.unlink))
+            patch.setattr(os, "replace", may_go(os.replace, which=1))
+            patch.setattr(builtins, "open", may_go(open))
+            return world.run(*args)
+
+    world.playlist(*titles)
+    run(LINK, "--yes", "--json")
+    moments = touched
+    assert moments >= 30
+    codes = set()
+    for gone_at in range(1, moments + 1):
+        shutil.rmtree(world.out)
+        world.out.mkdir()
+        for handler in logging.getLogger("yt2md").handlers:
+            handler.close()  # Windows does not delete an open log
+        shutil.rmtree(world.home)
+        touched = 0
+        codes.add((done := run(LINK, "--yes", "--json")).code)
+        assert done.code in (0, 5), (gone_at, done.out, done.err)
+        done = world.run(LINK, "--yes", "--json")
+        assert done.code == 0, (gone_at, done.out, done.err)
+        assert world.files() == [*(f"{t}.md" for t in titles), render.OVERVIEW], gone_at
+        assert "7. Lecture 7" in world.read(render.OVERVIEW)
+    assert 5 in codes

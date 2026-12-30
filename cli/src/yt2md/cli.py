@@ -188,7 +188,7 @@ class App:
         for run in runs:
             if self.args.comments is not None:
                 run["comments"] = self.args.comments
-            raws = {i: self.store.load_raw(i) for i, v in run["videos"].items() if v["status"] in (store.SAVED, store.FETCHED)}
+            raws = {i: self.store.load_raw(i) for i, v in run["videos"].items() if v["status"] in (store.SAVED, store.FETCHED) and v.get("file")}
             shared = text.SharedLines()
             for raw in filter(None, raws.values()):
                 shared.add(engine.describe(raw))
@@ -651,6 +651,10 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
     except BrokenPipeError:  # whatever read the output has gone; progress is saved
         code = 130
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    except OSError as error:  # YouTube's connection problems never come this far: this is a folder or a disk
+        log.error("%s", traceback.format_exc())
+        what = paths.short(error.filename) if isinstance(error.filename, (str, Path)) else "A folder or file"
+        code, message = 5, f"{what} cannot be used: {error.strerror or error}. Check that its disk is connected, then run yt2md again."
     except Exception as error:
         log.error("%s", traceback.format_exc())
         where = f" Details are in {paths.short(app.log_file)}." if app.log_file else ""
