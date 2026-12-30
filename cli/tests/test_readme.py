@@ -80,3 +80,38 @@ def test_install_lines_match_the_installers():
     assert windows in README and windows in (root / "install.ps1").read_text(encoding="utf-8")
     assert unix in README and unix in (root / "install.sh").read_text(encoding="utf-8")
     assert not (root / "install.ps1").read_bytes().startswith(b"\xef\xbb\xbf") and (root / "install.ps1").read_text(encoding="utf-8").isascii()
+
+
+# An invented lecture, so the README can show a whole file.
+EXAMPLE = {
+    "id": "abcdefghijk", "title": "How plants make food", "channel": "Open College",
+    "upload_date": "2026-05-01", "duration": 372, "tags": ["biology", "photosynthesis"],
+    "description": "The first lecture on plants.\n0:00 What a plant needs\n2:10 Inside the leaf\n\nNotes: https://example.org/plants\n#Biology",
+    "chapters": [{"start": 0, "title": "What a plant needs"}, {"start": 130, "title": "Inside the leaf"}],
+    "comments": [{"text": "The part about chlorophyll at 2:45 finally made sense to me"}, {"text": "first!"},
+                 {"text": "Small correction: some plants open their pores only at night"}],
+    "captions": {"kind": "person", "language": "English", "source": "yt-dlp", "cues": [
+        [0, 1500, "[Music]"], [2000, 6000, "A plant makes its own food."], [6100, 11000, "It needs only three things:\nlight, water and air."],
+        [131000, 136000, "The work happens in the leaf,"], [136100, 142000, "in tiny green parts called chloroplasts."]]},
+}
+
+
+def test_the_example_file_is_what_yt2md_writes():
+    shown = re.search(r"```markdown\n(.*?)```", MANUAL, re.S)[1]
+    assert shown == render.video_file(EXAMPLE, number=1, playlist="Biology for beginners")
+
+
+def test_everything_collected_is_listed(world):
+    """The tool keeps nothing the README does not name."""
+    import json
+
+    from conftest import LINK
+    world.playlist("Lecture 1")
+    world.run(LINK, "--yes")
+    raw = json.loads(next(world.home.glob("raw/*.json")).read_text(encoding="utf-8"))
+    names = {"id": "link", "title": "title", "channel": "channel", "upload_date": "upload date", "duration": "length",
+             "description": "description", "tags": "tags", "chapters": "chapters", "comments": "comments", "captions": "transcript"}
+    own = {"comments_asked", "comments_failed", "lang", "fetched"}  # the tool's notes for itself
+    assert set(raw) == set(names) | own and set(EXAMPLE) == set(names)
+    listed = MANUAL[MANUAL.index("## What it saves"):MANUAL.index("## 1.")].lower()
+    assert [w for w in names.values() if w not in listed] == []

@@ -10,13 +10,79 @@ Two free tools for YouTube playlists:
 # yt2md
 
 > **Preview.** Installing, updating and removing are tested on clean Windows, Mac and Linux
-> machines, and everything else against a stand-in for YouTube. See
-> [what is not confirmed yet](#7-what-is-not-confirmed-yet).
+> machines. Most of the rest is tested against a stand-in for YouTube. See
+> [what is tested and what is not](#7-what-is-tested-and-what-is-not).
+
+## What it saves
+
+One `.md` file for each video, made from what its public YouTube page holds:
+
+| What | Where in the file |
+|---|---|
+| Title | First line |
+| Playlist name, position in it, and channel | Line below the title |
+| **Transcript** in the language spoken, as normal paragraphs | Main part |
+| Chapters, if the video has them | Headings inside the transcript |
+| Description, without chapter times, lines of hashtags and text most of the playlist repeats | After the transcript |
+| Top 20 comments, text only | After the description |
+| Link, upload date and length | End |
+| Language of the captions, and whether a person or YouTube's computer wrote them | End |
+| Tags and hashtags, up to 30 of each | End |
+
+What a video does not have is left out, without an empty heading. A playlist also gets an
+overview: every video with its link, what could not be saved and why, and the text repeated in
+the descriptions.
+
+A whole file looks like this. A real 19-minute lecture gave a file of about 4,300 words, or 25 KB.
+
+```markdown
+# How plants make food
+
+Video 1 in the playlist "Biology for beginners" by Open College.
+
+## What a plant needs
+
+A plant makes its own food. It needs only three things: light, water and air.
+
+## Inside the leaf
+
+The work happens in the leaf, in tiny green parts called chloroplasts.
+
+## Description
+
+The first lecture on plants.
+
+Notes: https://example.org/plants
+
+## Viewer comments (opinions, not checked)
+
+- The part about chlorophyll finally made sense to me
+- Small correction: some plants open their pores only at night
+
+## Video details
+
+- Link: https://www.youtube.com/watch?v=abcdefghijk
+- Uploaded: 2026-05-01
+- Length: 6 min 12 s
+- Captions: English, written by a person
+- Tags: biology, photosynthesis
+- Hashtags: Biology
+```
+
+**Not saved:** the video, sound and pictures; numbers of views, likes and subscribers; who wrote a
+comment, when, and the replies; YouTube's machine translations; and anything only shown on screen, such as
+slides and equations. Times are left out of the files, and kept apart in the tool's own folder.
+
+**About your computer,** it reads the system and its version, the processor type and number of
+cores, memory, free disk space, and the versions of its own parts. These are shown to you and
+written in its log on your computer. They are sent to nobody. It does not collect your name, the
+computer's name, serial numbers or network addresses.
 
 ## 1. Install (once)
 
 You need Windows 10 or 11, a Mac, or Linux (64-bit), 1 GB of free disk space and an internet
-connection. You do **not** need Python, an admin password or a
+connection. [Some systems are better tested than others](#7-what-is-tested-and-what-is-not).
+You do **not** need Python, an admin password or a
 YouTube account. The installer adds whatever is missing, in its own folder.
 
 ### Windows
@@ -154,8 +220,7 @@ and paste what `yt2md doctor` shows. It names no person, computer or address.
   and the download sites when installing or updating.
 - **Personal study only.** Transcripts and comments belong to their authors. YouTube's
   terms restrict automated access, so using this is your own decision.
-- **Not captured:** slides, equations on screen, and anything not spoken.
-- **Comments** are saved without names, and can be wrong.
+- **Mistakes:** automatic captions get names and formulas wrong, and comments can be wrong too.
 - **Private playlists** are not supported, because yt2md never signs in.
 
 ## 6. Full reference (for scripts, AI assistants and the curious)
@@ -308,7 +373,7 @@ and stop with code 2: a link with both a video and a playlist, and more than 200
 |---|---|---|---|
 | Tool data | `%LOCALAPPDATA%\yt2md` | `~/Library/Application Support/yt2md` | `~/.local/share/yt2md` |
 
-Inside: `runs/` (progress), `raw/` (one JSON file per video with what YouTube returned: captions with
+Inside: `runs/` (progress, and the folder you chose), `raw/` (one JSON file per video with what YouTube returned: captions with
 their times, details, comments), `logs/` (the last 20 runs), and the tool with its own Python. About
 300 MB in all. The variable `YT2MD_HOME` moves it. Nothing but `.md` files is put in the output folder.
 
@@ -355,15 +420,32 @@ so ask in the language of the lecture.
 [uv](https://docs.astral.sh/uv/) for installing. The code is in
 [`cli/`](cli), and the plan behind it in [`docs/`](docs).
 
-## 7. What is not confirmed yet
+## 7. What is tested and what is not
 
-YouTube refuses most cloud machines, where the tests run, so one part has not been seen working
-from start to end:
+Tested means: on GitHub's clean temporary computers, never by a person at their own.
 
-- **Seen with the real YouTube:** listing a playlist, reading titles, channels, dates, descriptions
-  and comments, and noticing when YouTube refuses.
-- **Not yet seen:** downloading captions. It is tested with data of the same form only.
-- **Not tried by a person:** double-clicking the shortcuts, and runs of hundreds of videos.
+| System | What was tested | How sure |
+|---|---|---|
+| **Ubuntu 26.04** | Installing from bash, zsh and fish, updating, removing, and all of the tool's tests | Best tested |
+| **macOS 26** on Apple chips | The same | Best tested |
+| **Ubuntu 24.04** | Installing on an ARM computer from bash, zsh and fish, updating, removing. All of the tool's tests, on an Intel one | Very well tested |
+| **Windows 11** on ARM chips | Installing from Command Prompt, PowerShell 5.1 and PowerShell 7, updating, removing | Installing is well tested |
+| **Windows Server 2025**, a close relative of Windows 11 | The same, and the tool's tests except those that type answers and press Ctrl + C | Well tested, except those |
+| **macOS 15** on Intel chips | Installing from zsh, updating, removing | Installing is well tested |
+| **Debian 12, Fedora 45** | Installing, and `yt2md doctor` | Installing works |
+| **Windows 11** on Intel and AMD chips, as most PCs have | Not itself, only through the relative above | Expected to work |
+| **Windows 10**, older macOS, other Linux, Linux inside Windows (WSL) | Nothing | Should work, but unknown |
+| Alpine and other musl Linux, 32-bit computers, Windows 10 on ARM, phones and tablets | | Does not work |
+
+**With the real YouTube.** It refuses most cloud machines, where the tests run, so this is only
+partly seen:
+
+- **Seen working:** listing playlists, and one whole video (19 minutes, 12 chapters, captions by a
+  person, 20 comments). Also stopping properly when YouTube refuses.
+- **Not yet seen:** automatic captions, the backup tool, and several videos one after another. They
+  are tested with data of the same form only.
+- **Not tried by a person on any system:** double-clicking the shortcuts, Ctrl + C on Windows, and
+  runs of hundreds of videos.
 
 If your first run fails, that is worth [an issue](https://github.com/vigneshbytes/youtubePlaylistExtractor/issues),
 with the last lines of the newest file in `logs/`. The log leaves out your user name and internet address.
