@@ -1,3 +1,6 @@
+# FOR TESTING ONLY. This does not leave yt2md on the computer: it removes an earlier one, and at the end the new one, too.
+# To install yt2md for use, take the line from the README instead.
+#
 # The complete test of yt2md on your own Windows computer, with the real YouTube and the real SurfSense.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File full.ps1 prepare     5 minutes
@@ -59,6 +62,7 @@ $here = Get-Location
 $code = 1
 try {
   if ($Part -eq 'prepare') {
+    Write-Host 'FOR TESTING ONLY: yt2md is installed for this test, and removed again by finish.'
     Write-Host 'Getting the code and what the test needs'
     Invoke-WebRequest -UseBasicParsing "https://github.com/$repository/archive/$Version.zip" -OutFile "$folder\code.zip"
     Expand-Archive "$folder\code.zip" "$folder\code"

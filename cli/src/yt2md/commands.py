@@ -112,7 +112,7 @@ class Commands:
             raise Problem(2, "Nothing was moved. " + " ".join(str(p) for p in wrong[:10]), wrong[0].kind, wrong[0].next)
         moved = 0
         for f, to in wanted:
-            full = saved.is_full_path(to) or self.memory.folder(to) != Path(to).expanduser().absolute()
+            full = saved.is_full_path(to) or self.memory.named(to) is not None
             base = self.memory.folder(self.args.out) if self.args.out else Path(f.run["folder"]) if f.run else f.path.parent
             folder = self.memory.folder(to) if full else base / saved.subfolder(to)
             before = f.path

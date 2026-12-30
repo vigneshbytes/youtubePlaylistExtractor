@@ -54,7 +54,12 @@ jobs:
           Set-Content "$env:LOCALAPPDATA\yt2md\runs\playlist-PLx.json" '{"some": "progress"}'
       - name: SurfSense's stand-in
         shell: powershell
-        run: Start-Process python -ArgumentList 'cli/tests/desk.py', "$env:USERPROFILE\.surfsense" -RedirectStandardOutput desk.txt
+        # With a window of its own, or it would end with this step.
+        run: |
+          $env:RUNNER_TRACKING_ID = ''
+          Start-Process python -ArgumentList 'cli/tests/desk.py', "$env:USERPROFILE\.surfsense" -WindowStyle Hidden
+          Start-Sleep 5
+          Get-Content "$env:USERPROFILE\.surfsense\api-url"
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 prepare -Version ${{ github.sha }}
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 test
         shell: cmd

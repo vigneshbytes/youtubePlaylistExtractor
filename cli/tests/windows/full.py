@@ -407,9 +407,14 @@ def test_surfsense() -> None:
             assert kept["workspace_in_path"] and Path(kept["value"]) == Path(state()["surfsense"]), kept
             yt2md("forget", "surfsense").is_code(0)
             note(f"also found from a folder deep inside: ...{str(inside)[len(told['folder']):]}")
-        if not told["open"]:
-            state(surfsense_closed="SurfSense was not open.")
     attempt("SurfSense", "Finding it, and reading its database", found)
+    if state().get("surfsense") and not surfsense_address():
+        print("\n>>> PLEASE OPEN SURFSENSE NOW, and leave it open. Waiting up to 5 minutes. <<<\n", flush=True)
+        end = time.time() + 300
+        while not surfsense_address() and time.time() < end:
+            time.sleep(1)
+        if not surfsense_address():
+            state(surfsense_closed="SurfSense was not opened.")
 
     def workspace(note):
         name = f"yt2md test {secrets.token_hex(3)}"

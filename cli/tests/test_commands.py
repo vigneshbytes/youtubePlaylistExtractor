@@ -163,7 +163,7 @@ def test_a_title_that_is_not_unique_is_asked_about(world):
 
 # --- remembering ---
 
-def test_remembered_folders(world, tmp_path):
+def test_remembered_folders(world, tmp_path, monkeypatch):
     world.playlist("Lecture 1")
     assert "Nothing yet" in world.run("remember").out
     assert world.run("remember", "Lectures", str(tmp_path / "Study"), "--json").event("remembered")[0]["exists"] is False
@@ -172,6 +172,12 @@ def test_remembered_folders(world, tmp_path):
     world.run("remember", "out", str(tmp_path / "Always"))
     world.run("https://youtu.be/vid00000002", "--yes")
     assert (tmp_path / "Always/Lecture 2.md").is_file()
+    # A remembered name wins, also when a folder of that name could be meant, as from inside the folder above it.
+    monkeypatch.chdir(tmp_path)
+    world.run("remember", "here", str(tmp_path / "here"))
+    world.run("move", "vid00000002", "--to", "here/2026")
+    assert (tmp_path / "here/2026/Lecture 2.md").is_file()
+    world.run("forget", "here")
     assert {e["name"] for e in world.run("remember", "--json").event("remembered")} == {"lectures", "out"}
     assert world.run("forget", "lectures").code == 0 and world.run("forget", "lectures").code == 2 and world.run("remember", "a b", "x").code == 2
 

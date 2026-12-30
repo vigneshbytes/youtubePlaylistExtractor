@@ -39,13 +39,15 @@ class Memory:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         store.write_file(self.file, json.dumps(known, ensure_ascii=False, indent=1))
 
-    def folder(self, said: str) -> Path:
-        """A folder as somebody wrote it: a path, a remembered name, or a name and folders in it, such as lectures/2026."""
-        first, _, rest = said.replace("\\", "/").partition("/")
+    def named(self, said: str) -> Path | None:
+        """The folder when it is said by a remembered name, such as lectures, or lectures/2026 for a folder in it."""
+        first, _, rest = said.strip().replace("\\", "/").partition("/")
         known = {k: v for k, v in self.all().items() if k != WORKSPACE}
-        if first.lower() in known and not re.match(r"[A-Za-z]:", said):
-            return Path(known[first.lower()], *[p for p in rest.split("/") if p])
-        return Path(said).expanduser().absolute()
+        return Path(known[first.lower()], *[p for p in rest.split("/") if p]) if first.lower() in known else None
+
+    def folder(self, said: str) -> Path:
+        """A folder as somebody wrote it: a path or a remembered name."""
+        return self.named(said) or Path(said).expanduser().absolute()
 
 
 def name_of(said: str) -> str:
