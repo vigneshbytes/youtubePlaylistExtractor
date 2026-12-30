@@ -4,6 +4,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -41,6 +42,15 @@ def test_an_overview_open_elsewhere_is_said_and_updated_next_time(world):
     world.playlist("Lecture 1", "Lecture 2", "Lecture 3")
     world.run(LINK, "--yes")
     assert "3. Lecture 3" in world.read(render.OVERVIEW)
+
+
+def test_a_file_in_use_is_removed_once_it_is_free(tmp_path):
+    file = tmp_path / "yt2md.lnk"
+    file.write_text("x")
+    let_go = held(file)
+    assert not system.removed(file, 0.5)
+    threading.Timer(1, let_go).start()
+    assert system.removed(file) and not file.exists() and system.removed(file)
 
 
 def test_a_folder_windows_denies(world, tmp_path):

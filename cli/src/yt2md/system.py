@@ -362,19 +362,36 @@ def update(ui, home: Path) -> int:
     return 0
 
 
+def removed(file: Path, seconds: float = 10) -> bool:
+    """Windows refuses while something, often itself, is still reading a file."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            file.unlink(missing_ok=True)
+            return True
+        except OSError:
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.25)
+
+
 def uninstall(ui, home: Path, *, progress: bool) -> int:
     if not managed(home):
         raise Trouble("This copy was not set up by the yt2md installer. Remove it the way it was installed.")
     for file in shortcut_files():
-        with contextlib.suppress(OSError):
-            file.unlink()
+        if not removed(file):
+            ui.warn(f"{paths.short(file)} is in use. Delete it yourself when it is not.")
     remove_from_path(home)
     folders = [home / name for name in OWN_FOLDERS + (("runs", "raw") if progress else ())]
     files = [home / name for name in ("source", paths.MARKER, "settings.json", "lock")]
     if os.name == "nt":
         # The files in use can only go once this program has ended.
         # The folder's name goes in a variable: cmd misreads names like Zoë or गणित inside a script.
-        lines = ["@echo off", "ping -n 4 127.0.0.1 >nul", *(f'rmdir /s /q "%YT2MD_GONE%\\{f.name}"' for f in folders), *(f'del /q "%YT2MD_GONE%\\{f.name}"' for f in files),
+        # A slow computer may need more than one try.
+        lines = ["@echo off", "for /l %%i in (1,1,20) do (", "ping -n 3 127.0.0.1 >nul",
+                 *(f'if exist "%YT2MD_GONE%\\{f.name}" rmdir /s /q "%YT2MD_GONE%\\{f.name}" 2>nul' for f in folders),
+                 " ".join(f'if not exist "%YT2MD_GONE%\\{f.name}"' for f in folders) + " goto gone", ")", ":gone",
+                 *(f'del /q "%YT2MD_GONE%\\{f.name}" 2>nul' for f in files),
                  'rmdir "%YT2MD_GONE%\\runs" 2>nul', 'rmdir "%YT2MD_GONE%\\raw" 2>nul', 'rmdir "%YT2MD_GONE%" 2>nul', 'del "%~f0"']
         script = Path(os.environ.get("TEMP", str(home.parent))) / f"yt2md-remove-{os.getpid()}.cmd"
         script.write_text("\r\n".join(lines), encoding="ascii")
