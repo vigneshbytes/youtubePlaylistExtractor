@@ -5,14 +5,16 @@ import errno
 import glob
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
+log = logging.getLogger("yt2md")
 WAITING, FETCHED, SAVED = "waiting", "fetched", "saved"
 SKIPPED, LISTED, LATER, FAILED = "skipped", "listed", "later", "failed"
 LISTED_AGAIN_AFTER = 7 * 86400  # automatic captions can arrive days after a video
@@ -36,7 +38,7 @@ def write_file(path: Path, content: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def patiently(change: Callable, *files: Path) -> None:
+def patiently(change: Callable, *files: Path) -> Any:
     """Windows refuses for as long as another program reads the file, such as `yt2md status` in another window.
     Reading takes a moment, so it is tried often: whoever waits longer each time can miss every gap."""
     end = time.monotonic() + PATIENCE
@@ -169,7 +171,8 @@ class Store:
 
     def join(self, job: dict) -> Path:
         self.prepare()
-        file = self.runs / f"next-{time.time_ns()}.job"
+        # Two commands can come in the same moment: the clock of Windows only moves on 64 times a second.
+        file = self.runs / f"next-{time.time_ns()}-{os.getpid()}.job"
         write_file(file, json.dumps(job, ensure_ascii=False))
         return file
 
@@ -179,9 +182,11 @@ class Store:
     def first_in_line(self) -> tuple[Path, dict] | None:
         for file in self.line():
             try:
-                return file, json.loads(file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+                return file, json.loads(patiently(Path.read_bytes, file))
+            except ValueError:  # damaged
                 file.unlink(missing_ok=True)
+            except OSError as error:  # still there, but not to be read now: it is not lost
+                log.info("%s cannot be read: %s", file.name, error)
         return None
 
     # --- runs ---

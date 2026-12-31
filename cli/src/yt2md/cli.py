@@ -185,6 +185,7 @@ class App(Commands):
         """`first`, and then the links that were given to other yt2mds meanwhile. YouTube sees one visitor who takes
         one video after another, and not several who come and go."""
         code, begun, failed = 0, False, None
+        left: list[Path] = []
         while True:
             try:
                 with self.alone():
@@ -209,7 +210,8 @@ class App(Commands):
                 if not begun or problem.kind != "busy":
                     raise
                 break  # another one has taken over, and with it whatever is in the line
-            if code in ENOUGH or not self.store.line():  # it may have been given at the very last moment
+            before, left = left, self.store.line()  # something may have been given at the very last moment
+            if code in ENOUGH or not left or left == before:
                 break
         if failed:
             raise failed

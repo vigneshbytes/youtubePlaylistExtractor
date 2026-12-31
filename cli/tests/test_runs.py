@@ -953,6 +953,25 @@ def test_what_could_not_be_done_stays_in_the_line(world):
     assert world.run("resume", *NOW).code == 0 and not files.line() and world.fetched()[-1] == "vid00000003"  # also when no run is unfinished
 
 
+def test_no_link_in_line_is_ever_lost(world, monkeypatch):
+    """Two commands in the same moment, and a note that cannot be read just now, as on Windows while an antivirus looks at it."""
+    monkeypatch.setattr(time, "time_ns", lambda: 1)
+    pids = iter([11, 12])
+    with monkeypatch.context() as patch:
+        patch.setattr(store.os, "getpid", lambda: next(pids, 13))
+        files = store.Store(world.home)
+        for n in (2, 3):
+            files.prepare()
+            files.join({"links": [[None, f"vid0000000{n}"]], "options": {}})
+    assert len(files.line()) == 2
+    read = Path.read_bytes
+    monkeypatch.setattr(store, "PATIENCE", 0)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: (_ for _ in ()).throw(PermissionError(13, "in use")) if self.suffix == ".job" else read(self))
+    assert world.run("https://youtu.be/vid00000001", *NOW).code == 0 and world.fetched() == ["vid00000001"] and len(files.line()) == 2
+    monkeypatch.setattr(Path, "read_bytes", read)
+    assert world.run("resume", *NOW).code == 0 and world.fetched() == ["vid00000001", "vid00000002", "vid00000003"] and not files.line()
+
+
 def test_a_damaged_line_ends_nobody(world, monkeypatch):
     files = waiting_line(world, "vid00000002")
     files.line()[0].write_text("{")
@@ -1027,3 +1046,18 @@ def test_the_other_one_ends_while_it_is_asked(world, monkeypatch):
     monkeypatch.setattr(cli._Alone, "__enter__", busy_once)
     done = world.run("https://youtu.be/vid00000001", *NOW)
     assert done.code == 0 and world.fetched() == ["vid00000001"] and done.event("end") and not done.event("joined")
+
+
+def test_eight_commands_in_the_same_moment(tmp_path):
+    """Real programs, on the real disk of this system: every link is done exactly once, and every command gives an answer."""
+    import subprocess
+    import sys
+    (tmp_path / "Downloads").mkdir()
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "YT2MD_HOME": str(tmp_path / "tool"),
+           "YT2MD_FAKE": json.dumps({"plan": {}, "downloads": str(tmp_path / "Downloads"), "delay": 0.05})}
+    all_of_them = [subprocess.Popen([sys.executable, Path(__file__).with_name("fake.py"), f"https://youtu.be/vid000000{n}", "--yes", "--json"], env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) for n in range(10, 18)]
+    said = [[json.loads(line) for line in process.communicate(timeout=120)[0].splitlines()] for process in all_of_them]
+    assert all(process.returncode == 0 for process in all_of_them) and all(said), said
+    assert sorted(e["id"] for lines in said for e in lines if e["event"] == "video") == [f"vid000000{n}" for n in range(10, 18)]
+    assert len(list((tmp_path / "Downloads").glob("*.md"))) == 8 and not list((tmp_path / "tool/runs").glob("*.job"))
