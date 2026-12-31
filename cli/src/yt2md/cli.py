@@ -120,6 +120,7 @@ class App(Commands):
         self.log_file: Path | None = None
         self.guided = False
         self.saving = False
+        self.done: set[Path] = set()  # those links in line that were done here
 
     # --- start ---
 
@@ -225,10 +226,12 @@ class App(Commands):
             if problem := folder_problem(folder, create=True):
                 raise Problem(5, problem)
             a.out = str(folder)
-        self.store.join({"links": [[link.playlist, link.video] for link in wanted], "options": {name: getattr(a, name) for name in PASSED_ON}})
+        mine = self.store.join({"links": [[link.playlist, link.video] for link in wanted], "options": {name: getattr(a, name) for name in PASSED_ON}})
         place = len(self.store.line())
         try:
-            return self.in_turn(lambda: 0)  # it may have ended in this very moment
+            code = self.in_turn(lambda: 0)  # it may have ended in this very moment
+            if mine in self.done:
+                return code
         except Problem as problem:
             if problem.kind != "busy":
                 raise
@@ -239,6 +242,7 @@ class App(Commands):
     def do_job(self, file: Path, job: dict) -> int:
         """What `join` has written down. It stays in the line when it could not be done now, but not for ever: its folder
         may be on a disk that never comes back."""
+        self.done.add(file)
         mine, asks = self.args, self.ui.interactive
         try:
             self.args = argparse.Namespace(**{**vars(mine), **{k: v for k, v in job["options"].items() if k in PASSED_ON}})

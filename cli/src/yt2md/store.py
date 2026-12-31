@@ -167,9 +167,11 @@ class Store:
 
     # --- links that were given while others were being saved ---
 
-    def join(self, job: dict) -> None:
+    def join(self, job: dict) -> Path:
         self.prepare()
-        write_file(self.runs / f"next-{time.time_ns()}.job", json.dumps(job, ensure_ascii=False))
+        file = self.runs / f"next-{time.time_ns()}.job"
+        write_file(file, json.dumps(job, ensure_ascii=False))
+        return file
 
     def line(self) -> list[Path]:
         return sorted(self.runs.glob("next-*.job"))

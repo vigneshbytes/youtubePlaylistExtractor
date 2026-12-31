@@ -879,20 +879,20 @@ def test_links_given_meanwhile_join_the_running_visit(tmp_path):
     down = tmp_path / "Downloads"
     down.mkdir()
     env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "YT2MD_HOME": str(tmp_path / "tool"),
-           "YT2MD_FAKE": json.dumps({"plan": {PL: {"title": "Maths", "videos": [f"Lecture {n}" for n in range(1, 5)]}}, "downloads": str(down), "delay": 0.25})}
+           "YT2MD_FAKE": json.dumps({"plan": {PL: {"title": "Maths", "videos": [f"Lecture {n}" for n in range(1, 5)]}}, "downloads": str(down), "company": 2})}
 
     def yt2md(*args):
         return subprocess.Popen([sys.executable, Path(__file__).with_name("fake.py"), *args, "--yes", "--json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     first = yt2md(LINK)
     said = [json.loads(first.stdout.readline()) for _ in range(2)]
     assert [e["event"] for e in said] == ["start", "video"]
+    wrong = yt2md(f"https://www.youtube.com/watch?v=vid00000007&list={PL}")  # a mistake is said at once, to whoever made it
+    assert json.loads(wrong.communicate(timeout=40)[0])["kind"] == "input" and wrong.returncode == 2
     joined = [yt2md(f"https://youtu.be/vid0000000{n}", "--out", str(tmp_path / "Other"), "--folder", f"Week {n}") for n in (7, 8)]
     for n, process in enumerate(joined, 1):
-        told = json.loads(process.communicate(timeout=20)[0])
+        told = json.loads(process.communicate(timeout=40)[0])
         assert process.returncode == 0 and (told["event"], told["links"]) == ("joined", 1) and told["place"] in (1, 2), told
-    wrong = yt2md(f"https://www.youtube.com/watch?v=vid00000007&list={PL}")  # a mistake is said at once, to whoever made it
-    assert json.loads(wrong.communicate(timeout=20)[0])["kind"] == "input" and wrong.returncode == 2
-    said += [json.loads(line) for line in first.communicate(timeout=30)[0].splitlines()]
+    said += [json.loads(line) for line in first.communicate(timeout=60)[0].splitlines()]
     assert first.returncode == 0 and [e["saved"] for e in said if e["event"] == "end"] == [4, 1, 1]
     assert sorted(p.relative_to(tmp_path / "Other").as_posix() for p in (tmp_path / "Other").rglob("*.md")) == ["Week 7/Lecture 7.md", "Week 8/Lecture 8.md"]
     assert not list((tmp_path / "tool/runs").glob("*.job")) and not (tmp_path / "tool/now.json").exists()
@@ -914,6 +914,24 @@ def test_what_was_given_at_the_very_last_moment_is_done_too(world, monkeypatch):
     monkeypatch.setattr(store.Store, "unlock", at_the_end)
     done = world.run("https://youtu.be/vid00000001", *NOW)
     assert done.code == 0 and world.fetched() == ["vid00000001", "vid00000002"] and not given[0].line()
+
+
+def test_what_the_other_one_has_done_already_is_said_too(world, monkeypatch):
+    """The running one can be faster than the command that joined it takes to look again. Then there is nothing left to do, but an answer to give."""
+    other = store.Store(world.home)
+    other.lock()
+    other.joins = True
+    other.live(None)
+    join = store.Store.join
+
+    def done_at_once(self, job):
+        file = join(self, job)
+        file.unlink()
+        other.unlock()
+        return file
+    monkeypatch.setattr(store.Store, "join", done_at_once)
+    done = world.run("https://youtu.be/vid00000001", *NOW)
+    assert done.code == 0 and [e["event"] for e in done.events] == ["joined"] and not world.fetched()
 
 
 def test_the_line_goes_on_after_a_link_that_does_not_exist(world):

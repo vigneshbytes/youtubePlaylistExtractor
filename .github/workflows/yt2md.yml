@@ -74,6 +74,9 @@ jobs:
         run: |
           set -eu
           curl -LsSf "$SCRIPTS/AGENTS.md" -o "$RUNNER_TEMP/agents.md"
+          test "$(bash -c "$(grep '^n="yt2md-probe' "$RUNNER_TEMP/agents.md")")" = False
+          test "$(powershell -NoProfile -Command "$(grep '^\$n = "yt2md-probe' "$RUNNER_TEMP/agents.md")" | tr -d '\r')" = False
+          ! ls -d "$LOCALAPPDATA"/yt2md-probe* 2>/dev/null
           line=$(grep -o '^powershell -ExecutionPolicy.*' "$RUNNER_TEMP/agents.md" | sed "s#https://vigneshbytes.github.io/youtubePlaylistExtractor#$SCRIPTS#")
           test "$(printf '%s\n' "$line" | wc -l)" = 1
           env -u YT2MD_NO_START bash -c "$line" </dev/null

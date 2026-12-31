@@ -32,9 +32,10 @@ class FakeYouTube:
     offline: int = 0     # how many requests fail with no internet
     delay: float = 0.0
     between: tuple = (0, 0)
+    company: int = 0     # does not finish the third video before so many other commands have joined
 
     def __init__(self, home, *, lang=None):
-        self.lang = lang
+        self.home, self.lang = home, lang
 
     def pause(self):
         return type(self).between
@@ -72,6 +73,9 @@ class FakeYouTube:
 
     def details(self, vid):
         self._gate(("details", vid))
+        end = time.time() + 40
+        while vid == video_id(3) and len(list(self.home.glob("runs/next-*.job"))) < type(self).company and time.time() < end:
+            time.sleep(0.05)
         if "gone" in vid:
             raise Unavailable("deleted")
         n = int(vid[3:])
@@ -115,7 +119,7 @@ def fast(online: bool = True) -> None:
 if __name__ == "__main__":  # the real program with the stand-in, for tests that need a process
     from yt2md.cli import run
     settings = json.loads(os.environ["YT2MD_FAKE"])
-    for key in ("plan", "blocks", "offline", "delay"):
+    for key in ("plan", "blocks", "offline", "delay", "company"):
         if key in settings:
             setattr(FakeYouTube, key, settings[key])
     if "downloads" in settings:  # Windows does not ask the environment where it is

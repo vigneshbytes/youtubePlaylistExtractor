@@ -269,14 +269,14 @@ def test_a_damaged_database_is_explained(world, desk, notes, monkeypatch):
 def test_a_busy_surfsense_is_not_called_closed(world, desk, notes, monkeypatch):
     """While it reads many files it can be slow. A question is asked again, a change is not."""
     call, asked = surfsense.Service.call, []
-    monkeypatch.setattr(surfsense.Service, "call", lambda self, method, path, *a, **k: call(self, method, path, *a, **{**k, "timeout": 0.3}))
+    monkeypatch.setattr(surfsense.Service, "call", lambda self, method, path, *a, **k: call(self, method, path, *a, **{**k, "timeout": 1}))
     serve, slow = desk.serve, {}
 
     def slowly(db, method, url, *rest):
         asked.append((method, url.path))
         if slow.get(method, 0) > 0:
             slow[method] -= 1
-            time.sleep(0.6)
+            time.sleep(1.8)
         return serve(db, method, url, *rest)
     monkeypatch.setattr(desk, "serve", slowly)
     slow["GET"] = 1
@@ -290,7 +290,7 @@ def test_a_busy_surfsense_is_not_called_closed(world, desk, notes, monkeypatch):
     status = world.run("surfsense", "--json").event("surfsense")[0]
     assert status["open"] and status["busy"]
     slow.clear()
-    time.sleep(1)
+    time.sleep(2)
 
 
 @only_the_stand_in
