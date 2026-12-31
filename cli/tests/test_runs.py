@@ -953,6 +953,37 @@ def test_what_could_not_be_done_stays_in_the_line(world):
     assert world.run("resume", *NOW).code == 0 and not files.line() and world.fetched()[-1] == "vid00000003"  # also when no run is unfinished
 
 
+def test_joining_somebody_who_has_only_just_begun(world):
+    """It has the lock, but has not yet said that it takes more links. Nobody is sent away for that."""
+    import threading
+    other = store.Store(world.home)
+    other.lock()
+
+    def a_moment_later():
+        time.sleep(1.5)  # longer than `alone` waits for the lock
+        other.joins = True
+        other.live(None)
+    begins = threading.Thread(target=a_moment_later)
+    begins.start()
+    done = world.run("https://youtu.be/vid00000001", *NOW)
+    begins.join()
+    other.unlock()
+    assert done.code == 0 and [e["event"] for e in done.events] == ["joined"] and len(other.line()) == 1
+
+
+def test_what_a_crash_left_behind_takes_no_links(world, monkeypatch):
+    """A saver was killed, and now files are being moved: that is not somebody to give links to."""
+    from yt2md import cli
+    monkeypatch.setattr(cli, "PATIENCE", 0.2)
+    crashed = store.Store(world.home)
+    crashed.prepare()
+    crashed.joins = True
+    crashed.live({"doing": "asking YouTube"})
+    with cli._Alone(store.Store(world.home)):
+        done = world.run("https://youtu.be/vid00000001", *NOW)
+    assert done.code == 5 and done.event("error")[0]["kind"] == "busy" and not crashed.line()
+
+
 def test_no_link_in_line_is_ever_lost(world, monkeypatch):
     """Two commands in the same moment, and a note that cannot be read just now, as on Windows while an antivirus looks at it."""
     monkeypatch.setattr(time, "time_ns", lambda: 1)
@@ -981,8 +1012,9 @@ def test_a_damaged_line_ends_nobody(world, monkeypatch):
     assert world.run("https://youtu.be/vid00000004", *NOW).code == 0
 
 
-def test_only_somebody_who_saves_can_be_joined(world):
+def test_only_somebody_who_saves_can_be_joined(world, monkeypatch):
     """Not somebody who is updating, or a window that waits for an answer."""
+    monkeypatch.setattr("yt2md.cli.PATIENCE", 0.2)
     other = store.Store(world.home)
     other.lock()
     try:
@@ -1048,7 +1080,8 @@ def test_the_other_one_ends_while_it_is_asked(world, monkeypatch):
     assert done.code == 0 and world.fetched() == ["vid00000001"] and done.event("end") and not done.event("joined")
 
 
-def test_eight_commands_in_the_same_moment(tmp_path):
+@pytest.mark.parametrize("round_", range(3))
+def test_eight_commands_in_the_same_moment(tmp_path, round_):
     """Real programs, on the real disk of this system: every link is done exactly once, and every command gives an answer."""
     import subprocess
     import sys

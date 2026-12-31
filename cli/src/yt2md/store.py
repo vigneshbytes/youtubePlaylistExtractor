@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import IO, Any
 
 log = logging.getLogger("yt2md")
+STARTING = "starting"
 WAITING, FETCHED, SAVED = "waiting", "fetched", "saved"
 SKIPPED, LISTED, LATER, FAILED = "skipped", "listed", "later", "failed"
 LISTED_AGAIN_AFTER = 7 * 86400  # automatic captions can arrive days after a video
@@ -148,8 +149,8 @@ class Store:
             return None
         try:
             return json.loads((self.home / "now.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {"doing": "starting"}
+        except (OSError, ValueError):  # not written yet, or being written right now
+            return {"doing": STARTING}
 
     # --- how YouTube took the last questions: for the next run, which may start a second later ---
 

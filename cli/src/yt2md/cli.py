@@ -64,6 +64,7 @@ Every command takes --json, and then answers with one JSON object per line.
 
 WORST = [0, 3, 6, 2, 5, 1, 4, 130]  # exit codes, from the least to the most important
 ENOUGH = (1, 4, 5, 130)  # after these, the next link would fare no better
+PATIENCE = 3  # seconds, until it is clear what another yt2md is doing
 TRIES = 3  # for links in line that end with a problem of this computer
 PASSED_ON = ("out", "folder", "surfsense", "workspace", "wait", "again", "lang", "limit", "all", "video", "playlist", "retry_skipped", "dry_run")  # with links that join
 
@@ -168,8 +169,7 @@ class App(Commands):
             try:
                 code = self.in_turn(lambda: self.do_links(wanted))
             except Problem as problem:
-                now = self.store.now()  # None when it has ended meanwhile: then `join` does it itself
-                if problem.kind != "busy" or a.dry_run or (now and not now.get("joins")):
+                if problem.kind != "busy" or a.dry_run or not self.can_join():
                     raise
                 code = self.join(wanted)
             return max(code, 3 if flagged else 0, key=WORST.index)
@@ -216,6 +216,14 @@ class App(Commands):
         if failed:
             raise failed
         return code
+
+    def can_join(self) -> bool:
+        """Whether whoever is working takes more links. That is written down a moment after it has begun, and Windows may
+        not let it be read at once, so it is looked at a little longer."""
+        end = time.monotonic() + PATIENCE
+        while (now := self.store.now()) and now.get("doing") == store.STARTING and time.monotonic() < end:
+            time.sleep(0.05)
+        return not now or bool(now.get("joins"))  # nobody: it has ended meanwhile, and `join` does it itself
 
     def join(self, wanted: list[links.Link]) -> int:
         """For the yt2md that is saving right now. Mistakes are said here, where somebody reads them."""
@@ -800,6 +808,7 @@ class _Alone:
                              "with SurfSense works meanwhile.", "busy", [("See what it is doing", "yt2md status --json")]) from None
         except OSError as error:
             raise Problem(5, f"yt2md cannot write to its own folder: {error.strerror or error}.") from None
+        self.files.live(None)  # what a crash has left behind would be taken for what is done now
 
     def __exit__(self, *_):
         self.files.unlock()
