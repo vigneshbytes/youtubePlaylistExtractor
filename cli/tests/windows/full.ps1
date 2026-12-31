@@ -119,7 +119,9 @@ if ($Part -eq 'finish') {
     if (Test-Path $report) { $report = $report -replace '\.md$', "-$(Get-Date -Format 'yyyyMMdd-HHmmss').md" }
     if (Test-Path $folder) { Set-Content "$folder\report-name" $report -Encoding UTF8 }
   }
-  if (Test-Path "$folder\report.md") { Copy-Item "$folder\report.md" $report -Force }
+  # When prepare stopped before it changed anything, there is nothing to report.
+  $began = (Test-Path "$folder\state.json") -and (Get-Content "$folder\state.json" -Raw) -match '"installed"'
+  if ($began -and (Test-Path "$folder\report.md")) { Copy-Item "$folder\report.md" $report -Force }
   # Without state.json, prepare did not get as far as changing anything.
   if ((Test-Path "$folder\state.json") -and -not (Test-Path "$folder\complete")) {
     $why = if (Test-Path "$folder\unfinished") { Get-Content "$folder\unfinished" -Raw } else { 'see above' }
@@ -133,7 +135,7 @@ if ($Part -eq 'finish') {
     Start-Sleep 1
   }
   $gone = -not (Test-Path $folder)
-  if (Test-Path $report) {
+  if ($began -and (Test-Path $report)) {
     Add-Content $report "`n---`nThe test's own folder is gone: $gone. Free space now: $([math]::Round((Get-PSDrive -Name $env:SystemDrive.TrimEnd(':')).Free / 1e9, 2)) GB." -Encoding UTF8
     Write-Host "`nThe report is $report"
   }

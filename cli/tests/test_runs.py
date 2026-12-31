@@ -660,3 +660,28 @@ def test_a_drive_that_goes_away_at_any_moment(world, monkeypatch):
         assert done.code == 0, (gone_at, done.out, done.err)
         assert world.files() == [f"{t}.md" for t in titles], gone_at
     assert 5 in codes
+
+
+def test_what_a_killed_yt2md_was_writing_is_cleaned_up(world):
+    """Pulling the plug in the middle of writing leaves a temporary file. The next write of the same file removes it."""
+    import os
+    folder = world.out / "Course"
+    folder.mkdir()
+    old, fresh, other, mine = (folder / name for name in (".Lecture [1].md.123.tmp", ".Lecture [1].md.456.tmp", ".Lecture 2.md.123.tmp", ".Lecture [1].md.mine.tmp"))
+    for file in (old, fresh, other, mine):
+        file.write_text("half")
+    for file in (old, other, mine):
+        os.utime(file, (time.time() - 100,) * 2)
+    store.write_file(folder / "Lecture [1].md", "whole")
+    assert sorted(p.name for p in folder.iterdir()) == sorted([fresh.name, other.name, mine.name, "Lecture [1].md"])
+
+
+def test_uninstalling_after_a_kill_leaves_nothing(world, monkeypatch):
+    monkeypatch.setattr(system, "managed", lambda home: True)
+    monkeypatch.setattr(system, "shortcut_files", lambda: [])
+    monkeypatch.setattr(system, "remove_from_path", lambda home: None)
+    if system.os.name == "nt":
+        pytest.skip("a helper does it on Windows, see windows/pc.py and full.py")
+    world.run("remember", "study", str(world.out))
+    (world.home / ".now.json.123.tmp").write_text("{")
+    assert world.run("uninstall", "--yes").code == 0 and not world.home.exists()

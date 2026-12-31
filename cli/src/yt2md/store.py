@@ -1,5 +1,7 @@
 """Progress and raw data on disk. Every write is complete or not there at all."""
 
+import contextlib
+import glob
 import hashlib
 import json
 import os
@@ -16,6 +18,10 @@ PATIENCE = 5  # seconds, for a file that somebody else is reading
 def write_file(path: Path, content: str) -> None:
     """Under a temporary name first, so no half-written file can exist."""
     temporary = path.with_name(f".{path.name[:40]}.{os.getpid()}.tmp")
+    for old in path.parent.glob(f".{glob.escape(path.name[:40])}.*.tmp"):  # of a yt2md that was killed at this very moment
+        with contextlib.suppress(OSError):
+            if re.fullmatch(r"\d+", old.name.split(".")[-2]) and time.time() - old.stat().st_mtime > 60:
+                old.unlink()
     try:
         with open(temporary, "w", encoding="utf-8", newline="\n") as file:
             file.write(content)

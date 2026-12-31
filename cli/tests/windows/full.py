@@ -850,13 +850,15 @@ def finish() -> None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(number)], capture_output=True)
             note("a yt2md that was still running was stopped")
         if Path(COMMAND[0]).is_file():
+            (HOME / ".now.json.1234.tmp").write_text("{")  # what a yt2md leaves that is killed while it writes
             temp = Path(surroundings()["TEMP"])
             before = set(temp.glob("yt2md-remove-*.cmd"))
             said = yt2md("uninstall", "--yes").is_code(0).out.strip()
             note(f"yt2md uninstall said: {said}")
             # Its last files are deleted by a helper after it has ended. While that works, nothing else should.
             until(lambda: not set(temp.glob("yt2md-remove-*.cmd")) - before, 120)
-            assert not shortcuts() and not in_path() and sorted(p.name for p in HOME.glob("*") if p.name not in ("runs", "raw")) == [], f"uninstall left {looks_like_older()}"
+            left = sorted(p.name for p in HOME.glob("*") if p.name not in ("runs", "raw"))
+            assert not shortcuts() and not in_path() and not left, f"uninstall left {left}, {looks_like_older()}"
         take_away()  # the saved progress of the test, which uninstall keeps
         state(installed=False)
         path = user_path()

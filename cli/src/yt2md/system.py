@@ -375,10 +375,12 @@ def uninstall(ui, home: Path, *, progress: bool) -> int:
         # The files in use can only go once this program has ended.
         # The folder's name goes in a variable: cmd misreads names like Zoë or गणित inside a script.
         # A slow computer may need more than one try.
+        small = [*(f.name for f in files), ".*.tmp"]  # the last ones are of a yt2md that was killed while it wrote
         lines = ["@echo off", "if not defined YT2MD_GONE exit /b 1", "for /l %%i in (1,1,20) do (", "ping -n 3 127.0.0.1 >nul",
                  *(f'if exist "%YT2MD_GONE%\\{f.name}" rmdir /s /q "%YT2MD_GONE%\\{f.name}" 2>nul' for f in folders),
                  " ".join(f'if not exist "%YT2MD_GONE%\\{f.name}"' for f in folders) + " goto gone", ")", ":gone",
-                 *(f'del /q "%YT2MD_GONE%\\{f.name}" 2>nul' for f in files),
+                 "for /l %%i in (1,1,20) do (", *(f'del /q "%YT2MD_GONE%\\{name}" 2>nul' for name in small),
+                 " ".join(f'if not exist "%YT2MD_GONE%\\{name}"' for name in small) + " goto done", "ping -n 2 127.0.0.1 >nul", ")", ":done",
                  'rmdir "%YT2MD_GONE%\\runs" 2>nul', 'rmdir "%YT2MD_GONE%\\raw" 2>nul', 'rmdir "%YT2MD_GONE%" 2>nul', 'del "%~f0"']
         script = Path(os.environ.get("TEMP", str(home.parent))) / f"yt2md-remove-{os.getpid()}.cmd"
         script.write_text("\r\n".join(lines), encoding="ascii")
@@ -389,7 +391,7 @@ def uninstall(ui, home: Path, *, progress: bool) -> int:
     else:
         for folder in folders:
             shutil.rmtree(folder, ignore_errors=True)
-        for file in files:
+        for file in [*files, *home.glob(".*.tmp")]:  # the last ones are of a yt2md that was killed while it wrote
             file.unlink(missing_ok=True)
         for folder in (home / "runs", home / "raw", home):
             with contextlib.suppress(OSError):
