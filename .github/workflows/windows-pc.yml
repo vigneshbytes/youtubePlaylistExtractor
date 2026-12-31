@@ -97,6 +97,8 @@ jobs:
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 prepare -Version ${{ github.sha }}
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 test
         shell: cmd
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 test -Only visit
+        shell: cmd
       - run: |
           $env:YT2MD_TEST_SIGNAL = "$env:USERPROFILE\.surfsense\close"
           Set-Content "$env:USERPROFILE\yt2md-test\agent-notes.md" "- Tried something: fine"

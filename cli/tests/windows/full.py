@@ -12,6 +12,7 @@ lengths. Their names and texts are not read."""
 
 import contextlib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -30,14 +31,17 @@ FILES, STATE, RECORD = FOLDER / "files", FOLDER / "state.json", FOLDER / "record
 WINDOWS = os.name == "nt"
 HOME = Path(os.environ["LOCALAPPDATA"]) / "yt2md" if WINDOWS else FOLDER / "home"
 COMMAND = [str(HOME / "bin" / "yt2md.exe")] if WINDOWS else json.loads(os.environ["YT2MD_TEST_COMMAND"])
-# How long YouTube may make us wait: once, and in "visit" twice, to see whether the longer wait helps.
-PATIENCE = float(os.environ.get("YT2MD_TEST_PATIENCE", 2460 if os.environ.get("YT2MD_TEST_ONLY") == "visit" else 660))
+# How long YouTube may make us wait: once, and in "visit" and "daily" twice, to see whether the longer wait helps.
+PATIENCE = float(os.environ.get("YT2MD_TEST_PATIENCE", 2460 if os.environ.get("YT2MD_TEST_ONLY") in ("visit", "daily") else 660))
 
 NETWORKS = "https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi"
 LANGUAGES = "iv-5mZ_9CPY"  # an English lecture with captions in many languages, and none made by YouTube
 MATHS = "F9BZ5JsnjYM"
 FIRST = "aircAruvnKk"  # the first video of NETWORKS
-NEW = "wjZofJX0v4M"  # not saved by anything else in this test
+# These have no video in common with each other, nor with the ones above. A video that was saved before is not asked for again, and shows nothing.
+ALGEBRA = "https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab"  # 16 videos
+CALCULUS = ("WUvTyaaNkzM", "9vKqVkMQHKk", "S0_qX4VJhMQ", "m2MIpDrF7Es")
+NEW = "YG15m2VwSjA"
 
 LINKS = f"""Hi, my notes. Lectures: {NETWORKS}, and [this one](https://youtu.be/{MATHS}).
 A short: https://www.youtube.com/shorts/{FIRST} and on the phone <https://m.youtube.com/watch?v={LANGUAGES}&t=30s>.
@@ -328,44 +332,90 @@ def guest() -> str | None:
     return None
 
 
-def test_visit() -> None:
-    """One visit to YouTube as in daily use, and little else: check, save a playlist in one go, and give another link meanwhile.
-    Then one more command, which is the first that comes back as a guest whom YouTube knows already."""
-    many = int(os.environ.get("YT2MD_TEST_MANY", 12))
+def asked() -> list[tuple[float, str]]:
+    """Each time YouTube was really asked for a video, and when. From yt2md's own logs: what it says about itself could be from a video it had already."""
+    found = []
+    for file in (HOME / "logs").glob("run-*.log"):
+        for when, more, video in re.findall(r"^(\S+ \S+),(\d+) yt-dlp: \[youtube\] Extracting URL: \S+v=([\w-]{11})", file.read_text(encoding="utf-8", errors="replace"), re.M):
+            found.append((time.mktime(time.strptime(when, "%Y-%m-%d %H:%M:%S")) + int(more) / 1000, video))
+    return sorted(found)
 
-    def visit(note):
-        text = f"My lectures: {NETWORKS} and https://youtu.be/{MATHS}"
-        found = yt2md("check", text, "--json").is_code(0, 3)
+
+def refusals(done: Ran) -> list[int]:
+    return [w["seconds"] // 60 for w in done.event("wait") if w["reason"] == "youtube_refusing"]
+
+
+def test_visit() -> None:
+    """YouTube as in daily use: a look at the links, some single videos in commands of their own, and a playlist in one go."""
+    def checking(note):
+        found = yt2md("check", f"My lectures: {ALGEBRA} and https://youtu.be/{MATHS}", "--json").is_code(0, 3)
         note(f"checked: {[(e['state'], e['kind']) for e in found.event('link')]} in {found.seconds:.0f} s")
-        seen, times = {}, []
+    attempt("YouTube", "Looking at two links before saving", checking)
+
+    def single(note, video):
+        before, known = guest(), len(asked())
+        done = save(f"https://youtu.be/{video}", "--out", FILES, "--folder", "Single")
+        now = [v for _, v in asked()[known:]]
+        note(f"{video}: YouTube was asked {now.count(video)} times, {done.event('video')[0]['result']}, refused {len(refusals(done))} times, {done.seconds:.0f} s, guest {before} -> {guest()}")
+        assert video in now, "YouTube was not asked for this video, so this shows nothing"
+        done.is_code(0)
+        assert guest(), "nothing was written down about the guest"
+        assert before in (None, guest()) or len(refusals(done)) > 1, "it did not stay the same guest"  # another one only after two refusals in a row
+
+    def first(note):
+        single(note, CALCULUS[0])
+    attempt("YouTube", "The first video, by a guest who has not saved any yet", first, needs="youtube")
+
+    def back(note):
+        for video in CALCULUS[1:]:
+            single(note, video)
+    attempt("YouTube", "Three more videos, each by a command of its own: the guest comes back", back, needs="youtube")
+
+    def playlist(note):
+        known, before, seen, waits = len(asked()), guest(), {}, []
 
         def watch(event):
-            if event.get("event") == "video":
-                times.append(time.time())
-                if len(times) == 2:
-                    seen["joined"] = yt2md(f"https://youtu.be/{NEW}", "--out", FILES, "--folder", "Joined", "--yes", "--json").is_code(0).events
-                    seen["now"] = yt2md("status", "--limit", "1", "--json").event("now")[0]
-        done = save(NETWORKS, f"https://youtu.be/{MATHS}", "--limit", many, "--out", FILES, "--folder", "Visit", watch=watch, timeout=9000)
-        got = [v for v in done.event("video") if v["result"] == "saved"]
-        waits = [w["seconds"] // 60 for w in done.event("wait") if w["reason"] == "youtube_refusing"]
-        note(f"{len(got)} videos in {done.seconds / 60:.0f} min, refused {len(waits)} times, waits in minutes: {waits}")
-        note(f"in the end: {json.dumps({k: v for k, v in yt2md('status', '--json').event('status')[0].items() if k != 'next'})}")
-        assert seen["joined"][0]["event"] == "joined" and NEW in [v["id"] for v in got], seen
-        assert done.code in (0, 3) and len(list((FILES / "Visit").glob("*.md"))) >= done.event("start")[0]["to_do"] - 1, done.out[-600:]
-        for file in (FILES / "Joined").glob("*.md"):
-            note(describe(file))
-
-    def again(note):
-        before = guest()
-        done = save(f"https://youtu.be/{LANGUAGES}", "--out", FILES, "--folder", "Again")
-        waits = [w["seconds"] // 60 for w in done.event("wait") if w["reason"] == "youtube_refusing"]
-        note(f"guest before {before}, after {guest()}, refused {len(waits)} times, waits in minutes: {waits}")
-        assert before or not WINDOWS, "nothing was written down about the guest"
-        assert guest() == before or waits, "it did not stay the same guest"
+            if event.get("event") == "video" and event["done"] == 3:
+                seen["joined"] = [(e["event"], e.get("place")) for e in yt2md(f"https://youtu.be/{MATHS}", "--out", FILES, "--folder", "Joined", "--yes", "--json").is_code(0).events]
+            return "stop" if event.get("event") == "video" and event["done"] == 8 else None
+        done = save(ALGEBRA, "--out", FILES, "--folder", "Algebra", watch=watch, timeout=9000)
+        waits += refusals(done)
+        assert done.code == "stopped by the test" and seen["joined"] == [("joined", 1)], (done.code, seen, done.out[-600:])
+        status = yt2md("status", "--json")
+        assert status.event("now")[0]["doing"] is None and status.event("status")[0]["in_line"] == 1, status.out[-600:]
+        note(f"a link joined at the third video, and yt2md was killed at the eighth, after {done.seconds:.0f} s. The link was still in line")
+        done = save("resume", timeout=9000)
+        waits += refusals(done)
+        now = [v for _, v in asked()[known:]]
+        note(f"after resume: YouTube was asked {len(now)} times for {len(set(now))} different videos, refused {len(waits)} times, waits in minutes: {waits}, guest {before} -> {guest()}")
         done.is_code(0)
-        assert len(list((FILES / "Again").glob("*.md"))) == 1
-    attempt("YouTube", f"One visit: {many} videos and more in one go, checked before, joined meanwhile", visit, needs="youtube")
-    attempt("YouTube", "The next command comes back as the same guest", again, needs="youtube")
+        assert len(set(now)) == 17 and MATHS in now, "not every video was asked for"
+        assert waits or len(now) <= 18, f"some were asked for twice: {sorted(v for v in set(now) if now.count(v) > 1)}"  # one may have been cut off
+        assert waits or guest() == before, "it did not stay the same guest"
+        assert len(list((FILES / "Algebra").glob("*.md"))) == 16 and len(list((FILES / "Joined").glob("*.md"))) == 1 and not list((HOME / "runs").glob("*.job"))
+        for file in (*sorted((FILES / "Algebra").glob("*.md")), *(FILES / "Joined").glob("*.md")):
+            about(file)
+        note("17 files are there, each with its title, link, text and details. The last one: " + describe(next((FILES / "Joined").glob("*.md"))))
+    attempt("YouTube", "A playlist of 16 in one go: a link joins, the plug is pulled, and it goes on", playlist, needs="youtube")
+
+
+def test_numbers() -> None:
+    def numbers(note):
+        times = asked()
+        if len(times) < 2:
+            raise NotSeen(f"YouTube was asked for {len(times)} videos only")
+        gaps = sorted(b - a for (a, _), (b, _) in itertools.pairwise(times))
+        said = "\n".join(file.read_text(encoding="utf-8", errors="replace") for file in sorted((HOME / "logs").glob("run-*.log"), key=lambda f: f.stat().st_mtime))
+        note(f"YouTube was asked {len(times)} times for {len({v for _, v in times})} different videos, from {time.strftime('%H:%M:%S', time.localtime(times[0][0]))} to {time.strftime('%H:%M:%S', time.localtime(times[-1][0]))}")
+        note(f"from one to the next: {gaps[0]:.0f} to {gaps[-1]:.0f} s, in the middle {gaps[len(gaps) // 2]:.0f} s")
+        stops = re.findall(r"^(\S+ \S+),\d+ refused at (\S+): (.{0,110})", said, re.M)
+        for when, video, words in stops:
+            at = time.mktime(time.strptime(when, "%Y-%m-%d %H:%M:%S")) + 1
+            note(f"refused at {when[11:]}, at request {sum(t <= at for t, _ in times)}, {video} {words}")
+        if not stops:
+            note("never refused")
+        note(f"youtube.json in the end: {(HOME / 'youtube.json').read_text(encoding='utf-8')}, guest {guest()}")
+    attempt("YouTube", "All of it in numbers", numbers)
 
 
 def samples(name: str = "Samples") -> Path:
@@ -592,7 +642,7 @@ def test_surfsense() -> None:
         there = {s["title"]: s for s in yt2md("surfsense", "tree", "--json").is_code(0).event("source")}
         number = there["What is a set？ ｜ Part 1 & 2.md"]["id"]
         plan = {"Course/Week 2": [str(number)], "Archive": ["surfsense:Tidy/2026"], "Archive/Empty": []}
-        real = [f for f in yt2md("files", "--json").event("file") if f["run"]]
+        real = [f for f in yt2md("files", "--json").event("file") if f["run"]][:8]  # SurfSense needs time for each
         for i, f in enumerate(real):
             plan.setdefault(f"Course/Week {i % 2 + 1}/Lectures", []).append(f["video"] if [g["video"] for g in real].count(f["video"]) == 1 else f["file"])
         (FILES / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
@@ -606,7 +656,7 @@ def test_surfsense() -> None:
         for f in real:
             assert "Lectures" in folder[Path(f["file"]).name], (f["title"], folder)
         if real:
-            assert all(f["surfsense"] for f in yt2md("files", "--json").event("file") if f["run"]), "files does not say where SurfSense has them"
+            assert all(f["surfsense"] for f in yt2md("files", "--json").event("file") if f["file"] in [r["file"] for r in real]), "files does not say where SurfSense has them"
             hit = yt2md("surfsense", "search", "the", "--folder", "Course", "--limit", "5", "--json").event("hit")
             note(f"{len(real)} real videos are in SurfSense, and searching them finds {len(hit)} of at most 5")
         else:
@@ -960,7 +1010,7 @@ def test() -> None:
     FILES.mkdir(exist_ok=True)
     only = os.environ.get("YT2MD_TEST_ONLY", "all")
     parts = {"all": (test_basics, test_links, test_saving, test_files, test_surfsense), "youtube": (test_basics, test_saving), "surfsense": (test_basics, test_files, test_surfsense),
-             "visit": (test_basics, test_visit)}
+             "visit": (test_basics, test_visit, test_numbers), "daily": (test_basics, test_visit, test_surfsense, test_numbers)}
     for part in parts[only]:
         part()
 

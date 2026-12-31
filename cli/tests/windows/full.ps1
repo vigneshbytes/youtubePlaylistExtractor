@@ -5,7 +5,7 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File full.ps1 look        shows what prepare would remove. Changes nothing
 #   ...                                                          prepare     5 minutes
-#   ...                                                          test       10 to 25 minutes, SurfSense open. Add -Only visit for one visit to YouTube as in daily use, 8 minutes, SurfSense not needed. Also -Only youtube, -Only surfsense
+#   ...                                                          test       10 to 25 minutes, SurfSense open. Add -Only daily for YouTube and SurfSense as in daily use, 20 minutes. Also -Only visit (only YouTube, 12 minutes), -Only youtube, -Only surfsense
 #   ...                                                          closed     asks you to close SurfSense and open it again
 #   ...                                                          finish     removes everything, writes the report
 #
@@ -19,7 +19,7 @@
 # In SurfSense it uses a workspace of its own, which it deletes again. It opens no personal files, takes no pictures, and
 # masks the names of user and computer. If something breaks off in the middle, finish can always be run.
 param([Parameter(Mandatory)][ValidateSet('look', 'prepare', 'test', 'closed', 'finish')][string]$Part, [string]$Version = 'main',
-  [ValidateSet('all', 'visit', 'youtube', 'surfsense')][string]$Only = 'all')
+  [ValidateSet('all', 'daily', 'visit', 'youtube', 'surfsense')][string]$Only = 'all')
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
