@@ -16,6 +16,15 @@ files, folders and workspaces, on the computer and in SurfSense. You run it for 
 Decide the structure yourself when the person leaves it to you: look at what is there (`yt2md surfsense tree --json`,
 `yt2md files --json`), propose it in a few lines, then do it with one plan.
 
+## The first time with this person
+
+1. Shells that were open before the installation do not know the word `yt2md`. Then put the full path in its place, here and in every `next`:
+   `"%LOCALAPPDATA%\yt2md\bin\yt2md.exe"` on Windows (in PowerShell `& "$env:LOCALAPPDATA\yt2md\bin\yt2md.exe"`, in Git Bash
+   `"$LOCALAPPDATA/yt2md/bin/yt2md.exe"`), `~/.local/share/yt2md/bin/yt2md` on Linux.
+2. Look: `yt2md remember --json` and `yt2md surfsense --json`. Then ask what is still open, once and together: where to save
+   (`yt2md remember out "D:\Study"`), and which SurfSense workspace is meant when there are several (`yt2md remember workspace 2`).
+3. Offer to note in the file you always read, such as CLAUDE.md, that yt2md is there, its full path, and to run `yt2md guide` before using it.
+
 ## Rules
 
 1. Put `--json` behind every command and `--yes` behind saving. You then get one JSON object per line on standard output;
@@ -132,7 +141,7 @@ yt2md surfsense organize plan.json --workspace 5 --wait --json
 - When SurfSense is closed, the changing commands end with code 6 and `surfsense_closed`. Ask the person to open it, then do the same again.
 - `organize` says where things **should be**. A file that SurfSense has in another folder is moved from there, not added twice. `add` never
   moves: it says `elsewhere`, and `next` has the command to move it. `--again` adds a second copy.
-- Paths in a command or plan mean the folders as they are **before** it. `--to "/"` is the top, the Library.
+- Paths in a command or plan mean the folders as they are **before** it. `--to "."` is the top, the Library.
 - A folder cannot go where one of its name is (`name_taken`): rename one, or move what is in it. Folders go 8 levels deep (`too_deep`).
   Capitals make no difference in their names.
 - Each folder says `made`, `moved`, `renamed` or `already_there`. Each source says what became of it in `result`: `added`, `moved`, `already_there`, `elsewhere` (SurfSense has it in the folder `is_in`), `stayed` (the

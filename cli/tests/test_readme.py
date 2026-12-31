@@ -118,3 +118,21 @@ def test_everything_collected_is_listed(world):
     assert set(raw) == set(names) | own and set(EXAMPLE) == set(names)
     listed = MANUAL[MANUAL.index("## What it saves"):MANUAL.index("## 1.")].lower()
     assert [w for w in names.values() if w not in listed] == []
+
+
+def test_the_setup_file_for_assistants():
+    """AGENTS.md is followed to the letter by programs, so what it names must exist, and its install lines must be those of the README."""
+    root = Path(__file__).parents[2]
+    said = (root / "AGENTS.md").read_text(encoding="utf-8")
+    own = re.sub(r"```(bat|sh)\n.*?```", "", said, flags=re.S)
+    assert set(re.findall(r"(?<![\w-])--[a-z][a-z-]+", own)) <= options()
+    assert set(re.findall(r"`yt2md ([a-z]+)|^yt2md ([a-z]+)", own, re.M)) <= {(c, "") for c in cli.COMMANDS} | {("", c) for c in (*cli.COMMANDS, "saves")}
+    for script in ("install.ps1", "install.sh"):
+        address = f"https://vigneshbytes.github.io/youtubePlaylistExtractor/{script}"
+        assert address in said and address in README and (root / script).is_file()
+        assert "YT2MD_NO_START" in (root / script).read_text(encoding="utf-8")
+    assert "youtubePlaylistExtractor/AGENTS.md" in README
+    for path in re.findall(r"\]\((?!http|#)([^)#]+)", said) + [p for p in re.findall(r"^\| `([a-z./]+)`", said[said.index("## If you change"):], re.M)]:
+        assert (root / path).exists(), path
+    anchors = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.+)$", README, re.M)}
+    assert set(re.findall(r"README\.md#([\w-]+)", said)) <= anchors and set(re.findall(r"\]\(#([\w-]+)\)", README)) <= anchors

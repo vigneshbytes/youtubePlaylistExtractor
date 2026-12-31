@@ -322,7 +322,7 @@ def test_the_guide_matches_the_program(world):
     assert guide.isascii()  # it is read in any terminal
     options = {s for a in cli.parser()._actions for s in a.option_strings}
     assert set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", guide)) <= options
-    named = set(re.findall(r"yt2md ([a-z]+)", guide)) - {"saves", "keeps", "deletes"}
+    named = set(re.findall(r"yt2md ([a-z]+)", guide)) - {"saves", "keeps", "deletes", "is"}
     assert named <= set(cli.COMMANDS), named - set(cli.COMMANDS)
     from yt2md.sources import SURFSENSE
     assert set(re.findall(r"yt2md surfsense ([a-z]+)", guide)) - {"does"} == set(SURFSENSE)

@@ -16,6 +16,7 @@ from typing import TextIO
 from yt2md import __version__, check, engine, links, memory, paths, saved, store, system, text, ui
 from yt2md.commands import Commands
 from yt2md.problems import Problem
+from yt2md.sources import folder_there
 from yt2md.youtube import Blocked, NetworkProblem, NoPlaylist, YouTube
 
 COMMANDS = ("check", "resume", "status", "files", "move", "rename", "organize", "remember", "forget", "surfsense", "guide", "rebuild", "doctor", "update", "uninstall")
@@ -144,6 +145,7 @@ class App(Commands):
             if rest or a.file:
                 wanted, flagged = self.usable(self.given(rest))
                 if a.surfsense is not None:
+                    a.surfsense = folder_there(a.surfsense)
                     self.surfsense_ready()
                 return max(self.do_links(wanted), 3 if flagged else 0, key=WORST.index)
             if not self.ui.interactive:

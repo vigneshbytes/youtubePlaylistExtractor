@@ -18,7 +18,7 @@
 # Everything the test itself needs is in one folder, %USERPROFILE%\yt2md-test. No administrator rights.
 # In SurfSense it uses a workspace of its own, which it deletes again. It opens no personal files, takes no pictures, and
 # masks the names of user and computer. If something breaks off in the middle, finish can always be run.
-param([Parameter(Mandatory)][ValidateSet('look', 'prepare', 'test', 'closed', 'finish')][string]$Part, [string]$Version = 'local-extraction',
+param([Parameter(Mandatory)][ValidateSet('look', 'prepare', 'test', 'closed', 'finish')][string]$Part, [string]$Version = 'main',
   [ValidateSet('all', 'youtube', 'surfsense')][string]$Only = 'all')
 
 $ErrorActionPreference = 'Stop'

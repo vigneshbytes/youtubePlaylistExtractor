@@ -67,7 +67,7 @@ class SourceCommands:
         if what and what not in SURFSENSE:
             raise Problem(2, f'"yt2md surfsense {what}" does not exist. There are: {", ".join(SURFSENSE)}.', "input", [("See the instructions", "yt2md guide")])
         if self.args.to:
-            self.args.to = _there(self.args.to)
+            self.args.to = folder_there(self.args.to)
         return getattr(self, f"_ss_{what or 'status'}")(rest)
 
     # --- looking ---
@@ -229,14 +229,14 @@ class SourceCommands:
     def _ss_mkdir(self, rest: list[str]) -> int:
         if not rest:
             raise Problem(2, 'Name the folders: yt2md surfsense mkdir "Maths/Week 1" "Maths/Week 2"', "input")
-        return self._arrange(Wishes(folders=[_there(r) for r in rest]), "mkdir")
+        return self._arrange(Wishes(folders=[folder_there(r) for r in rest]), "mkdir")
 
     def _ss_rename(self, rest: list[str]) -> int:
         if len(rest) != 2:
             raise Problem(2, 'Say which folder, and its new name: yt2md surfsense rename "Maths/Week 1" "Week 01"', "input")
         if len(surfsense.split(rest[1])) != 1:
             raise Problem(2, f'"{rest[1]}" is more than a name. To put it into another folder: yt2md surfsense move "{rest[0]}" --to "FOLDER"', "input")
-        return self._arrange(Wishes(rename=[(_there(rest[0]), rest[1])]), "renamed")
+        return self._arrange(Wishes(rename=[(folder_there(rest[0]), rest[1])]), "renamed")
 
     def _ss_add(self, rest: list[str]) -> int:
         if not rest:
@@ -259,26 +259,26 @@ class SourceCommands:
 
     def _ss_move(self, rest: list[str]) -> int:
         if not rest or self.args.to is None:
-            raise Problem(2, f'Say which sources, by their numbers, or which folders, and where: yt2md surfsense move 12 15 "Maths/Old" {WHERE}. The top is --to "/".', "input")
+            raise Problem(2, f'Say which sources, by their numbers, or which folders, and where: yt2md surfsense move 12 15 "Maths/Old" {WHERE}. The top is --to ".".', "input")
         wishes = Wishes(folders=[self.args.to])
         for item in rest:
             if re.fullmatch(r"[#\d,\s]+", item):
                 wishes.sources += [(n, self.args.to) for n in _numbers([item])]
             else:
-                wishes.carry.append((_there(item), self.args.to))
+                wishes.carry.append((folder_there(item), self.args.to))
         return self._arrange(wishes, "moved")
 
     def _ss_organize(self, rest: list[str]) -> int:
         """What should be where: files of this computer, sources by number, and SurfSense's folders."""
         wishes, wrong, known = Wishes(fetch=not self.args.again), [], saved.everything(self.store)
         for to, items in self.plan(rest).items():
-            to = _there(to)
+            to = folder_there(to)
             wishes.folders.append(to)
             for item in items:
                 if re.fullmatch(r"#?\d+", item.strip()):
                     wishes.sources.append((int(item.strip().lstrip("#")), to))
                 elif item.strip().lower().startswith(THERE):
-                    wishes.carry.append((_there(item), to))
+                    wishes.carry.append((folder_there(item), to))
                 else:
                     try:
                         wishes.files += self._with_folders(item, saved.pick(item, known), to)
@@ -326,7 +326,7 @@ class SourceCommands:
         waiting: dict[str, list[str]] = {}
         for _, path, twin in elsewhere:
             waiting.setdefault(path, []).append(str(twin.id))
-        steps = [(f"SurfSense has them in another folder. Move them to {path or 'the top'}", f'yt2md surfsense move {" ".join(numbers)} --to "{path or "/"}"{self._at()}')
+        steps = [(f"SurfSense has them in another folder. Move them to {path or 'the top'}", f'yt2md surfsense move {" ".join(numbers)} --to "{path or "."}"{self._at()}')
                  for path, numbers in list(waiting.items())[:10]]
         if new and not self.args.wait:
             steps.append(("SurfSense is reading the new ones now. See when they are ready", "yt2md surfsense tree --json" + self._at()))
@@ -460,8 +460,14 @@ class SourceCommands:
         return sorted((draft.path(n) for n in lost if draft.folders[n].parent not in lost), key=surfsense.key)
 
 
-def _there(folder: str) -> str:
-    return folder.strip()[len(THERE):] if folder.strip().lower().startswith(THERE) else folder
+def folder_there(said: str) -> str:
+    """A folder in SurfSense, as somebody wrote it. A path of this computer is a mistake, and often nobody's: Git Bash,
+    which assistants use on Windows, turns "/" into "C:/Program Files/Git/" before yt2md sees it."""
+    path = said.strip()[len(THERE):] if said.strip().lower().startswith(THERE) else said
+    if re.match(r"\s*[A-Za-z]:[\\/]", path):
+        raise Problem(2, f'"{path}" is a folder of this computer, not of SurfSense. There, folders are written "Maths/Week 1", and the top is ".".', "input",
+                      [("See the folders", "yt2md surfsense tree")])
+    return path
 
 
 def _numbers(rest: list[str]) -> list[int]:

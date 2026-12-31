@@ -1,9 +1,9 @@
 name: yt2md
 on:
   push:
-    paths: ["cli/**", "install.sh", "install.ps1", ".github/workflows/yt2md.yml"]
+    paths: ["cli/**", "README.md", "AGENTS.md", "install.sh", "install.ps1", ".github/workflows/yt2md.yml"]
   pull_request:
-    paths: ["cli/**", "install.sh", "install.ps1", ".github/workflows/yt2md.yml"]
+    paths: ["cli/**", "README.md", "AGENTS.md", "install.sh", "install.ps1", ".github/workflows/yt2md.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
-        terminal: [cmd, powershell, pwsh]
+        terminal: [cmd, powershell, pwsh, git-bash]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -54,6 +54,23 @@ jobs:
         if: matrix.terminal == 'pwsh'
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -c "irm $env:SCRIPTS/install.ps1 | iex"
+      # What an AI assistant does on Windows, with the very lines of AGENTS.md. Its shell does not get the new PATH.
+      - name: Install from Git Bash, as an assistant
+        if: matrix.terminal == 'git-bash'
+        shell: bash
+        run: |
+          set -eu
+          curl -LsSf "$SCRIPTS/AGENTS.md" -o "$RUNNER_TEMP/agents.md"
+          line=$(grep -o '^powershell -ExecutionPolicy.*' "$RUNNER_TEMP/agents.md" | sed "s#https://vigneshbytes.github.io/youtubePlaylistExtractor#$SCRIPTS#")
+          test "$(printf '%s\n' "$line" | wc -l)" = 1
+          env -u YT2MD_NO_START bash -c "$line" </dev/null
+          yt2md() { "$LOCALAPPDATA/yt2md/bin/yt2md.exe" "$@"; }
+          yt2md --version
+          yt2md doctor --json | grep '"ok": true'
+          yt2md guide | grep -q 'The first time with this person'
+          ! ls -d "$LOCALAPPDATA"/Packages/*/LocalCache/Local/yt2md 2>/dev/null
+          said=$(yt2md surfsense move 1 --to "/" --json) && exit 1 || test $? = 2
+          printf '%s\n' "$said" | grep 'the top is'
       - name: A new terminal finds and runs it
         shell: powershell
         run: |

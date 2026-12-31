@@ -7,7 +7,7 @@
 # Opens no personal files, takes no pictures, touches no clipboard, and masks the names of user and computer.
 # To find leftovers it compares the names of what lies in the home, AppData, Temp and desktop folders before
 # and after, and shows only new names that look like its own.
-param([int]$Videos = 3, [string]$Version = 'local-extraction')
+param([int]$Videos = 3, [string]$Version = 'main')
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'

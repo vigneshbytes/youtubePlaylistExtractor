@@ -1,6 +1,7 @@
 # yt2md 0.3: made for an AI harness, and for SurfSense
 
-Status: **built.** Windows first, Linux too. Mac is no longer tested. The manual is the [README](../README.md);
+Status: **built.** Version 0.4 added making workspaces, moving and renaming whole folders, and pauses that hold from one run to the next. Where this
+plan differs from the [README](../README.md), the README is right. Windows first, Linux too. Mac is no longer tested. The manual is the [README](../README.md);
 `yt2md guide` prints the short version an AI needs.
 
 ## What an AI should be able to do with it

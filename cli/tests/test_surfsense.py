@@ -436,3 +436,19 @@ def test_a_renamed_folder_is_called_renamed(world, desk):
     done = world.run("surfsense", "rename", "A/B", "C", "--json")
     assert [(f["result"], f["was"], f["path"]) for f in done.event("folder")] == [("renamed", "A/B", "A/C")]
     assert world.run("surfsense", "move", "A/C", "--to", "/", "--json").event("folder")[0]["result"] == "moved"
+
+
+def test_the_top_and_paths_of_the_computer(world, desk, notes):
+    """Git Bash turns "/" into "C:/Program Files/Git/", so the top is ".", and such a path makes no folder."""
+    world.run("surfsense", "mkdir", "A/B")
+    assert world.run("surfsense", "move", "A/B", "--to", ".", "--json").code == 0
+    assert {f["path"] for f in world.run("surfsense", "tree", "--json").event("folder")} == {"", "A", "B"}
+    file = str(notes / "What is AI？ ｜ 1.md")
+    for wrong in (["move", "A", "--to", "C:/Program Files/Git/"], ["mkdir", "C:\\Study"], ["add", file, "--to", "D:/Maths"], ["organize", json.dumps({"C:/Program Files/Git/": [file]})]):
+        error = world.run("surfsense", *wrong, "--json").event("error")[0]
+        assert error["kind"] == "input" and 'the top is "."' in error["message"], error
+    assert world.run("https://youtu.be/vid00000001", "--yes", "--surfsense", "C:/Program Files/Git/", "--json").code == 2 and not world.fetched()
+    assert {f["path"] for f in world.run("surfsense", "tree", "--json").event("folder")} == {"", "A", "B"} and not sources(world)
+    world.run("surfsense", "add", file, "--to", "A")
+    elsewhere = world.run("surfsense", "add", file, "--to", ".", "--json")
+    assert elsewhere.event("added")[0]["next"][0]["run"].endswith('--to "."')
