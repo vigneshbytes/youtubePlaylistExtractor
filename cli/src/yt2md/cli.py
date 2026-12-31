@@ -142,8 +142,8 @@ class App(Commands):
             with self.stop.careful():  # it may be repairing
                 return system.doctor(self.ui, self.home, setup=a.setup, as_json=a.json)
         if name == "update":
-            with self.alone(), self.stop.careful():  # half an update is a broken yt2md
-                return system.update(self.ui, self.home)
+            with self.alone():
+                return self.update()
         if name == "uninstall":
             with self.alone():
                 pass  # Windows would leave half of an open yt2md behind
@@ -589,10 +589,15 @@ class App(Commands):
             self.ui.say(f"{len(queue)} to get, about {ui.about(len(queue) * engine.SECONDS_PER_VIDEO)}. Nothing was saved.")
         return 0
 
+    def update(self) -> int:
+        with self.stop.careful():  # half an update is a broken yt2md
+            return system.update(self.ui, self.home)
+
     def update_and_continue(self, run: dict) -> int:
-        system.update(self.ui, self.home)
+        self.update()
         self.store.unlock()
-        return subprocess.run([sys.executable, "-m", "yt2md", "resume", run["run"]], env={**os.environ, "YT2MD_UPDATED": "1"}).returncode
+        with self.stop.careful():  # Ctrl+C reaches the new one, too, which knows where it can stop
+            return subprocess.run([sys.executable, "-m", "yt2md", "resume", run["run"]], env={**os.environ, "YT2MD_UPDATED": "1"}).returncode
 
     # --- the guided start ---
 
@@ -627,7 +632,7 @@ class App(Commands):
         if age and age > 30 and not recently and system.managed(self.home):
             if self.ui.yes(f"yt-dlp is {age} days old, and old versions stop working. Update now?"):
                 try:
-                    system.update(self.ui, self.home)
+                    self.update()
                 except system.Trouble as error:
                     self.ui.warn(f"{error} Going on with the old version.")
             else:

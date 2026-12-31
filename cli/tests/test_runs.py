@@ -598,6 +598,32 @@ def test_ctrl_c_between_two_files(world, monkeypatch):
         f"Lecture {n}.md": "Week 1" if n < 3 else "Maths： part 1" for n in range(1, 7)}
 
 
+@pytest.mark.parametrize("how", ["the command", "the question at the start", "after everything failed"])
+def test_ctrl_c_never_cuts_an_update_in_two(world, monkeypatch, how):
+    """uv would be ended together with yt2md, and leave a program with half its parts."""
+    done = []
+
+    def update(ui, home):
+        signal.raise_signal(signal.SIGINT)
+        done.append(1)
+        return 0
+    monkeypatch.setattr(system, "update", update)
+    monkeypatch.setattr(system, "managed", lambda home: True)
+    monkeypatch.setattr(system, "ytdlp_age", lambda: 99)
+    if how == "the command":
+        assert world.run("update").code == 0 and done
+        return
+    app = cli.App(cli.parser().parse_args([]), world.youtube)
+    monkeypatch.setattr(app.ui, "yes", lambda *_: True)
+    monkeypatch.setattr("subprocess.run", lambda *_, **__: signal.raise_signal(signal.SIGINT) or type("Ended", (), {"returncode": 0}))
+    before = signal.signal(signal.SIGINT, app.stop)
+    try:
+        app.offer_update() if "start" in how else app.update_and_continue({"run": "r1"})
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert done
+
+
 def test_a_rebuild_that_stops_halfway_goes_on_the_next_time(world, monkeypatch):
     """What it wrote before it stopped must not look as if a person had edited it."""
     from yt2md import render

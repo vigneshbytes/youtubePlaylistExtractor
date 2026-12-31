@@ -312,7 +312,7 @@ test('the second tab is about yt2md, and going back keeps the list', async t => 
   await settled(page);
   await page.click('#to-yt2md');
   assert.ok(await page.isVisible('#yt2md h1') && !await page.isVisible('#playlist'));
-  assert.equal(await page.getAttribute('#to-yt2md', 'aria-current'), 'page');
+  await page.waitForSelector('#to-yt2md[aria-current="page"]'); // the address changes a moment before the page hears of it
   assert.match(await page.title(), /^yt2md/);
   assert.ok(await page.locator('#to-links').evaluate(tab => tab.getBoundingClientRect().top >= 0)); // the tabs stay in sight
   await page.click('#to-links');
@@ -321,7 +321,7 @@ test('the second tab is about yt2md, and going back keeps the list', async t => 
   await page.goBack();
   assert.ok(await page.isVisible('#yt2md h1'));
   await page.goBack();
-  assert.equal(await page.getAttribute('#to-links', 'aria-current'), 'page');
+  await page.waitForSelector('#to-links[aria-current="page"]');
   assert.equal(await page.title(), 'YouTube Playlist Link Extractor');
   await page.waitForTimeout(300);
   assert.equal(players, 1); // the playlist was not asked for again
