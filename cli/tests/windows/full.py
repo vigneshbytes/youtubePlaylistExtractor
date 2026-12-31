@@ -30,7 +30,8 @@ FILES, STATE, RECORD = FOLDER / "files", FOLDER / "state.json", FOLDER / "record
 WINDOWS = os.name == "nt"
 HOME = Path(os.environ["LOCALAPPDATA"]) / "yt2md" if WINDOWS else FOLDER / "home"
 COMMAND = [str(HOME / "bin" / "yt2md.exe")] if WINDOWS else json.loads(os.environ["YT2MD_TEST_COMMAND"])
-PATIENCE = float(os.environ.get("YT2MD_TEST_PATIENCE", 660))  # how long YouTube may make us wait, once
+# How long YouTube may make us wait: once, and in "visit" twice, to see whether the longer wait helps.
+PATIENCE = float(os.environ.get("YT2MD_TEST_PATIENCE", 2460 if os.environ.get("YT2MD_TEST_ONLY") == "visit" else 660))
 
 NETWORKS = "https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi"
 LANGUAGES = "iv-5mZ_9CPY"  # an English lecture with captions in many languages, and none made by YouTube
@@ -268,7 +269,7 @@ def test_saving() -> None:
             if event.get("event") == "video" and event["done"] == 1:
                 now = yt2md("status", "--json").event("now")[0]
                 seen["now"] = {k: now.get(k) for k in ("doing", "done", "to_do", "seconds_left")}
-                seen["second"] = yt2md(f"https://youtu.be/{MATHS}", "--out", FILES, "--yes", "--json").code
+                seen["second"] = [(e["event"], e.get("place")) for e in yt2md(f"https://youtu.be/{MATHS}", "--out", FILES, "--yes", "--json").is_code(0).events]
                 seen["others"] = [yt2md("files", "--json").code for _ in range(25)]
                 seen["log"] = len(list((HOME / "logs").glob("run-*.log")))
             return "stop" if event.get("event") == "video" and event["done"] == 2 else None
@@ -276,15 +277,16 @@ def test_saving() -> None:
         note(f"the video before this was asked for {time.time() - manners['last']:.0f} s ago, so yt2md first keeps its distance")
         done = save(NETWORKS, "--limit", "4", "--out", FILES, "--folder", "Courses/Neural networks", watch=watch)
         assert done.code == "stopped by the test", done.out[-500:]
-        note(f"while it ran, status said {json.dumps(seen['now'])}, and a second yt2md ended with code {seen['second']}")
-        assert seen["now"]["doing"] and seen["now"]["to_do"] == 4 and seen["second"] == 5
+        note(f"while it ran, status said {json.dumps(seen['now'])}, and a second yt2md joined it: {seen['second']}")
+        assert seen["now"]["doing"] and seen["now"]["to_do"] == 4 and seen["second"] == [("joined", 1)]
         assert set(seen["others"]) == {0} and seen["log"], f"25 other commands while it ran: {seen}"
         note("25 other commands worked while it ran, and its log is still there")
         assert yt2md("status", "--json").event("now")[0]["doing"] is None, "a stopped run still counts as running"
         number = next(r for r in yt2md("status", "--json").event("run") if r["title"] == "Neural networks")
         done = save("resume", number["run"], "--limit", "2").is_code(0)
         files = sorted((FILES / "Courses/Neural networks").glob("*"))
-        note(f"after it was killed at the second video, resume got {len(done.event('video'))} more in {done.seconds:.0f} s")
+        note(f"after it was killed at the second video, resume got {len(done.event('video'))} more in {done.seconds:.0f} s, also the one that had joined")
+        assert MATHS in [v["id"] for v in done.event("video")] and not list((HOME / "runs").glob("*.job"))
         for file in files:
             note(describe(file))
         assert 4 <= len(files) <= 6 and all(f.suffix == ".md" for f in files), [f.name for f in files]  # a video or two may finish while the 25 commands run
@@ -316,6 +318,43 @@ def test_saving() -> None:
         note(done.stdout.strip())
         assert done.returncode == 0, done.stderr[-900:]
     attempt("YouTube", "Automatic captions, and the backup tool", automatic, needs="youtube")
+
+
+def guest() -> str | None:
+    """A fingerprint of who yt2md is to YouTube. The number itself is not shown."""
+    with contextlib.suppress(OSError):
+        if found := re.search(r"\tVISITOR_INFO1_LIVE\t(\S+)", (HOME / "cache/guest.txt").read_text(encoding="utf-8")):
+            return hashlib.sha256(found[1].encode()).hexdigest()[:8]
+    return None
+
+
+def test_visit() -> None:
+    """One visit to YouTube as in daily use, and little else: check, save a playlist in one go, and give another link meanwhile."""
+    many = int(os.environ.get("YT2MD_TEST_MANY", 12))
+
+    def visit(note):
+        text = f"My lectures: {NETWORKS} and https://youtu.be/{MATHS}"
+        found = yt2md("check", text, "--json").is_code(0, 3)
+        note(f"checked: {[(e['state'], e['kind']) for e in found.event('link')]} in {found.seconds:.0f} s, as guest {guest()}")
+        begun, seen, times = guest(), {}, []
+
+        def watch(event):
+            if event.get("event") == "video":
+                times.append(time.time())
+                if len(times) == 2:
+                    seen["joined"] = yt2md(f"https://youtu.be/{NEW}", "--out", FILES, "--folder", "Joined", "--yes", "--json").is_code(0).events
+                    seen["now"] = yt2md("status", "--limit", "1", "--json").event("now")[0]
+        done = save(NETWORKS, f"https://youtu.be/{MATHS}", "--limit", many, "--out", FILES, "--folder", "Visit", watch=watch, timeout=9000)
+        got = [v for v in done.event("video") if v["result"] == "saved"]
+        waits = [w["seconds"] // 60 for w in done.event("wait") if w["reason"] == "youtube_refusing"]
+        note(f"{len(got)} videos in {done.seconds / 60:.0f} min, refused {len(waits)} times, waits in minutes: {waits}")
+        note(f"guest before {begun}, after {guest()}, and in the end: {json.dumps({k: v for k, v in yt2md('status', '--json').event('status')[0].items() if k != 'next'})}")
+        assert seen["joined"][0]["event"] == "joined" and NEW in [v["id"] for v in got], seen
+        assert begun is None or guest() == begun or len(waits) > 1, "it did not stay the same guest"
+        assert done.code in (0, 3) and len(list((FILES / "Visit").glob("*.md"))) >= done.event("start")[0]["to_do"] - 1, done.out[-600:]
+        for file in (FILES / "Joined").glob("*.md"):
+            note(describe(file))
+    attempt("YouTube", f"One visit: {many} videos and more in one go, checked before, joined meanwhile", visit, needs="youtube")
 
 
 def samples(name: str = "Samples") -> Path:
@@ -909,7 +948,8 @@ def report() -> None:
 def test() -> None:
     FILES.mkdir(exist_ok=True)
     only = os.environ.get("YT2MD_TEST_ONLY", "all")
-    parts = {"all": (test_basics, test_links, test_saving, test_files, test_surfsense), "youtube": (test_basics, test_saving), "surfsense": (test_basics, test_files, test_surfsense)}
+    parts = {"all": (test_basics, test_saving, test_links, test_files, test_surfsense), "youtube": (test_basics, test_saving), "surfsense": (test_basics, test_files, test_surfsense),
+             "visit": (test_basics, test_visit)}
     for part in parts[only]:
         part()
 

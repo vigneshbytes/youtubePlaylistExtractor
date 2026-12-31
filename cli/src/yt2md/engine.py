@@ -20,13 +20,14 @@ OK, BROKEN, INCOMPLETE, BLOCKED, COMPUTER, STOPPED = 0, 1, 3, 4, 5, 130
 
 SECONDS_PER_VIDEO = 25  # until there are real ones to go by
 # yt-dlp repeats failed requests itself, but gives up at once when YouTube asks for proof of not being
-# a robot. So this part is ours: wait longer each time, and go on slower for the rest of the run.
-REFUSED_WAITS = (600, 1800, 3600)  # each time YouTube refuses again before one more video was saved
+# a robot. So this part is ours: wait longer each time, and go on slower.
+REFUSED_WAITS = (600, 1800, 3600)  # after the first refusal, the second and the third
 REST = 3600  # after giving up, no request for this long
+SLOWER, SLOWEST = 2, 8  # the pause between videos, times this after every refusal, up to that
+CALM = 10  # after so many videos without a refusal, the earlier ones are forgiven, and the pauses halve
 # All of this also holds for the next run. An assistant that saves ten links one by one starts ten runs, and to
 # YouTube they are one visitor.
-SLOWER, SLOWEST = 2, 8  # the pause between videos, times this after every refusal, up to that
-SLOW_FOR = 6 * 3600  # so long after a refusal, a new run begins with the slower pauses
+SLOW_FOR = 6 * 3600  # so long after a refusal, a new run goes on where the last one was
 OFFLINE_CHECK, OFFLINE_LIMIT = 15, 1800
 SAME_FAILURES = 5
 HOLD = 5  # files wait for this many videos, so repeated description text is recognised
@@ -93,7 +94,11 @@ class Engine:
         self.lang = lang
         self.failures = deque(maxlen=SAME_FAILURES) if failures is None else failures
         before = files.manners()
-        self.slower = min(SLOWEST, max(1, before.get("slower", 1))) if 0 <= time.time() - before.get("refused", 0) < SLOW_FOR else 1
+        if not 0 <= time.time() - before.get("refused", 0) < SLOW_FOR:
+            before = {}
+        self.slower = min(SLOWEST, max(1, before.get("slower", 1)))
+        self.times = int(before.get("times", 0))  # refusals that are not forgiven yet
+        self.calm = int(before.get("calm", 0))  # videos since the last one
         self.run: dict | None = None
         self.pace: Pace | None = None
         self.told = False
@@ -107,10 +112,27 @@ class Engine:
             self.ui.say(f"YouTube refused a short while ago. Resting {max(1, round(left / 60))} min before asking anything. Ctrl+C stops.")
             self.pause(left, "youtube_refusing")
 
-    def refused(self, wait: float) -> None:
-        """Written down before the wait, so stopping yt2md and starting it again does not make it knock sooner."""
-        self.slower = min(self.slower * SLOWER, SLOWEST)
-        self.store.note_manners(refused=time.time(), until=time.time() + wait, slower=self.slower)
+    def refused(self, error: Blocked) -> tuple[float | None, bool]:
+        """How long to wait now, or None when it is enough, and whether nothing was saved since the last refusal.
+        Written down before the wait, so stopping yt2md and starting it again does not make it knock sooner."""
+        again = self.times > 0 and not self.calm
+        enough = again and self.times >= len(REFUSED_WAITS)  # as long as videos get through, it is worth going on
+        if "up to an hour" in str(error):  # YouTube says so itself when there were too many requests
+            self.times = max(self.times, len(REFUSED_WAITS) - 1)
+        wait = REST if enough else REFUSED_WAITS[min(self.times, len(REFUSED_WAITS) - 1)]
+        self.times, self.calm, self.slower = min(self.times + 1, len(REFUSED_WAITS)), 0, min(self.slower * SLOWER, SLOWEST)
+        self.store.note_manners(refused=time.time(), until=time.time() + wait, slower=self.slower, times=self.times, calm=0)
+        if again:
+            self.youtube.another()
+        return None if enough else wait, again
+
+    def went_well(self) -> None:
+        if not self.times and self.slower == 1:
+            return
+        self.calm += 1
+        if self.calm >= CALM:
+            self.times, self.calm, self.slower = 0, 0, max(1, self.slower / SLOWER)
+        self.store.note_manners(slower=self.slower, times=self.times, calm=self.calm)
 
     def keep_distance(self, video: dict) -> None:
         """The pause from one video to the next also counts from one run to the next."""
@@ -161,10 +183,16 @@ class Engine:
             time.sleep(min(0.1, left))
 
     def patiently(self, work, *args):
-        """Outside the video loop: one long wait when refused, a longer one when offline."""
+        """Outside the video loop, with the same waits as in it."""
         while True:
             try:
                 return self.call(work, *args)
+            except Blocked as error:
+                log.info("refused: %s", error)
+                wait, _ = self.refused(error)
+                if wait is None:
+                    raise
+                self.pause(wait, "youtube_refusing")
             except NetworkProblem:
                 if self.call(online):
                     raise
@@ -173,6 +201,7 @@ class Engine:
     def wait_for_internet(self) -> None:
         """Returns when it is back. Raises NetworkProblem after half an hour."""
         self.ui.waiting("no_internet", OFFLINE_LIMIT)
+        self.live(doing="waiting: no_internet", until=round(time.time() + OFFLINE_LIMIT))
         end = time.monotonic() + OFFLINE_LIMIT
         while time.monotonic() < end:
             self.pause(OFFLINE_CHECK)
@@ -274,12 +303,12 @@ class Engine:
         for video in run["videos"].values():
             if video["status"] in (store.SAVED, store.FETCHED) and (raw := self.store.load_raw(video["id"])):
                 shared.add(describe(raw))
-        run["finished"] = False
+        run["finished"], run["worked"] = False, time.time()
         self.store.save(run)
 
         pace = self.pace = Pace(len(queue))
         self.run = run
-        code, missing, stuck, refused, asked = OK, 0, False, 0, False
+        code, missing, stuck, asked = OK, 0, False, False
         self.ui.begin(run, len(queue), pace)
         try:
             self.rest()
@@ -301,24 +330,20 @@ class Engine:
                             raw = self.fetch(video)
                         finally:
                             self.store.note_manners(last=time.time())
+                        self.went_well()
                     result = store.FETCHED
-                    refused = 0
                 except Blocked as error:
                     log.info("refused at %s: %s", video["id"], error)
-                    if refused == len(REFUSED_WAITS):
-                        self.refused(REST)
+                    wait, again = self.refused(error)
+                    if wait is None:
                         code = BLOCKED
                         break
                     if not self.settle(run, shared, everything=True):  # what is done is safe before a long wait
                         code, stuck = COMPUTER, True
                         break
-                    # YouTube itself speaks of an hour when there were too many requests.
-                    refused = len(REFUSED_WAITS) if "up to an hour" in str(error) else refused + 1
-                    self.refused(REFUSED_WAITS[refused - 1])
-                    self.youtube.renew()
-                    self.pause(REFUSED_WAITS[refused - 1], "youtube_refusing")
+                    self.pause(wait, "youtube_refusing")
                     self.ui.say("Going on, more slowly from now on.")
-                    if refused > 1:
+                    if again:
                         queue.append(queue.pop(i))  # perhaps it is only this video
                     continue
                 except Unavailable as error:
@@ -367,7 +392,7 @@ class Engine:
             if not stuck and not self.settle(run, shared, everything=True):
                 code = COMPUTER
             self.store.live(None)
-            run["finished"] = code in (OK, INCOMPLETE) and not store.counts(run)["left"]
+            run["finished"], run["worked"] = code in (OK, INCOMPLETE) and not store.counts(run)["left"], time.time()
             self.store.save(run)
         if code == OK and missing:
             code = INCOMPLETE

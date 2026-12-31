@@ -5,18 +5,16 @@ import json
 import os
 import re
 import signal
-import ssl
 import subprocess
 import sys
 import time
-import urllib.error
 from importlib import resources
 from pathlib import Path
 
 import pytest
 from conftest import LINK, PL
 
-from yt2md import check, cli, engine, links, store, system, text, ui
+from yt2md import check, cli, engine, links, net, store, system, text, ui
 from yt2md.links import Link
 from yt2md.youtube import Blocked
 
@@ -75,26 +73,24 @@ def test_piped_text(world, monkeypatch):
     (b'{"title": "Maths", "author_name": "IIT"}', "works", ""), (400, "broken", "not_there"), (404, "broken", "not_there"), (401, "unsure", "restricted"),
     (429, "unsure", "not_checked"), (OSError("no network"), "unsure", "not_checked"), (b"<html>", "unsure", "not_checked"),
 ])
-def test_the_question_to_youtube(monkeypatch, answer, state, kind):
+def test_the_question_to_youtube(answer, state, kind):
     asked = []
 
-    def urlopen(url, timeout, context):
-        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname and len(context.get_ca_certs()) > 50
+    def get(url):
         asked.append(url)
         if isinstance(answer, int):
-            raise urllib.error.HTTPError(url, answer, "no", {}, None)
+            raise net.Answer(answer)
         if isinstance(answer, Exception):
             raise answer
-        return io.BytesIO(answer)
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
-    got = check.ask(f"https://www.youtube.com/watch?v={V}")
+        return answer
+    got = check.ask(f"https://www.youtube.com/watch?v={V}", get)
     assert (got["state"], got["kind"]) == (state, kind) and asked[0].startswith("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D")
 
 
 def test_youtube_is_not_asked_on_when_it_does_not_answer(world, monkeypatch):
     """Without the internet every question takes 15 seconds, and with too many YouTube only gets angrier."""
     asked, answers = [], iter(["not_checked", "", "not_checked", "restricted", "not_checked", "not_checked"])
-    monkeypatch.setattr(check, "ask", lambda url: asked.append(url) or {"state": check.UNSURE, "title": None, "channel": None, "kind": next(answers), "message": "m"})
+    monkeypatch.setattr(check, "ask", lambda url, get: asked.append(url) or {"state": check.UNSURE, "title": None, "channel": None, "kind": next(answers), "message": "m"})
     done = world.run("check", " ".join(f"https://youtu.be/vid{n:08}" for n in range(20)), "--json")
     assert len(asked) == 6 and [e["kind"] for e in done.event("link")][6:] == ["not_checked"] * 14 and "did not answer" in done.event("link")[-1]["message"]
 
@@ -110,7 +106,7 @@ def test_a_picture_inside_a_text_takes_no_time():
 @pytest.mark.skipif(os.name == "nt", reason="a console is needed to send it, see test_terminal.py")
 def test_ctrl_c_stops_at_once_where_nothing_is_in_the_middle(tmp_path):
     code = ("import sys, time; from yt2md import check, cli\n"
-            "check.ask = lambda url: time.sleep(30)\nsys.exit(cli.run(['check', 'https://youtu.be/vid00000001', '--json']))")
+            "check.ask = lambda url, get: time.sleep(30)\nsys.exit(cli.run(['check', 'https://youtu.be/vid00000001', '--json']))")
     process = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "YT2MD_HOME": str(tmp_path)}, stdout=subprocess.PIPE, text=True)
     time.sleep(1.5)
     process.send_signal(signal.SIGINT)
@@ -129,8 +125,38 @@ def test_a_wrong_option_is_said_in_json_too(world):
 def test_broken_links_do_not_stop_the_good_ones(world):
     world.playlist("Lecture 1")
     done = world.run(f"{LINK} https://youtu.be/gone0000000 https://vimeo.com/1", "--yes", "--json")
-    assert done.code == 3 and [e["state"] for e in done.event("link")] == ["works", "broken", "broken"] and done.event("end")[0]["saved"] == 1
+    assert done.code == 3 and [e["state"] for e in done.event("link")] == ["unsure", "unsure", "broken"]  # only its form is looked at before its turn
+    assert [e["saved"] for e in done.event("end")] == [1, 0] and done.event("end")[1]["missing"][0]["reason"] == "deleted"
+    world.run("check", "https://youtu.be/gone0000000")
     assert world.run("https://youtu.be/gone0000000 https://vimeo.com/1", "--yes", "--json").event("error")[0]["kind"] == "no_links"
+
+
+def test_a_link_is_looked_up_once(world, monkeypatch):
+    """An assistant checks the links and then saves them. The second time, what was said the first time is still known."""
+    asked, ask = [], check.ask
+    monkeypatch.setattr(check, "ask", lambda url, get: asked.append(url) or ask(url, get))
+    said = "https://youtu.be/vid00000001 https://youtu.be/vid00000002 https://youtu.be/gone0000000"
+    assert world.run("check", said, "--json").code == 3 and len(asked) == 3
+    done = world.run(said, "--yes", "--json")
+    assert done.code == 3 and [e["state"] for e in done.event("link")] == ["works", "works", "broken"] and len(asked) == 3
+    assert world.fetched() == ["vid00000001", "vid00000002"]  # the broken one is not asked for at all
+    world.run("check", said, "--json")
+    assert asked[3:] == ["https://www.youtube.com/watch?v=gone0000000"]  # somebody may have made it public meanwhile
+    known = world.home / "cache/links.json"
+    known.write_text(known.read_text().replace('"at": 1', '"at": 0'))  # long ago
+    world.run("check", said, "--json")
+    assert len(asked) == 7
+    for damaged in ("", "[]", '{"a": 3}'):
+        known.write_text(damaged)
+        assert world.run("check", "https://youtu.be/vid00000001", "--json").code == 0
+
+
+def test_nothing_is_checked_while_youtube_is_left_alone(world, monkeypatch):
+    monkeypatch.setattr(check, "ask", lambda *_: pytest.fail("YouTube was asked"))
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (600, 1800, 3600))
+    store.Store(world.home).note_manners(until=time.time() + 500)
+    done = world.run("check", f"https://youtu.be/{V} https://youtu.be/x", "--json")
+    assert [e["kind"] for e in done.event("link")] == ["not_checked", "cut_off"] and "another 8 min" in done.event("link")[0]["message"]
 
 
 # --- folders ---

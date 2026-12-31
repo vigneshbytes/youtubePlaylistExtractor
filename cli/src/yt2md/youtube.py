@@ -1,10 +1,14 @@
 """Reads YouTube: yt-dlp first, youtube-transcript-api as the backup for captions."""
 
+import contextlib
 import functools
 import json
 import logging
 import re
 from pathlib import Path
+from typing import Any
+
+from yt2md import net, store
 
 log = logging.getLogger("yt2md")
 
@@ -80,7 +84,8 @@ class _Listener:
 
 
 class YouTube:
-    """One yt-dlp session for everything, as when yt-dlp works through a playlist by itself.
+    """One yt-dlp session for everything, as when yt-dlp works through a playlist by itself. And one visitor: what
+    YouTube notes about a guest is kept for the next command, as a browser does, and given back. No account.
 
     Its settings are yt-dlp's own: the defaults, and `-t sleep`, the preset its authors made
     for taking many videos. They follow yt-dlp when it is updated. Only what is needed to
@@ -89,32 +94,63 @@ class YouTube:
     def __init__(self, home: Path, *, lang: str | None = None) -> None:
         self.home = home
         self.lang = lang
-        self._session = None
+        self._session: Any = None
         self._listener = _Listener()
         self._backup_blocked = False
         self._computers_certificates = False
+        self._guest = home / "cache" / "guest.txt"
 
     def pause(self) -> tuple[float, float]:
         """From one video to the next, in seconds. yt-dlp makes this pause itself only when it downloads videos."""
         settings = _preset()
         return settings["sleep_interval"], settings["max_sleep_interval"]
 
-    def renew(self) -> None:
-        """A new session, as when the program is started again."""
+    def close(self) -> None:
         if self._session:
-            self._session.close()
+            with contextlib.suppress(OSError):
+                self._session.close()  # yt-dlp also writes down the guest then
             self._session = None
+
+    def another(self) -> None:
+        """Another guest, for when this one was refused twice in a row, with a long wait in between."""
+        self.close()
+        with contextlib.suppress(OSError):
+            self._guest.unlink(missing_ok=True)
+
+    def _browser(self) -> dict[str, str]:
+        """What yt-dlp says it is. It draws a version of Chrome at every start, but a guest who comes back has the same
+        one, until yt-dlp is updated, as a browser is."""
+        import yt_dlp
+        file, version = self._guest.with_name("browser.json"), yt_dlp.version.__version__
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            told = json.loads(file.read_text(encoding="utf-8"))
+            if told["yt-dlp"] == version and self._guest.is_file():
+                return {"User-Agent": str(told["agent"])}
+        try:
+            from yt_dlp.utils.networking import std_headers
+            agent = std_headers["User-Agent"]
+        except (ImportError, KeyError):  # an update of yt-dlp does it in another way
+            return {}
+        with contextlib.suppress(OSError):
+            store.write_file(file, json.dumps({"yt-dlp": version, "agent": agent}))
+        return {"User-Agent": agent}
+
+    def _remember(self) -> None:
+        """After every video, because a program can be ended at any time."""
+        with contextlib.suppress(OSError):
+            self._session.save_cookies()
 
     def _ydl(self):
         import yt_dlp
         if not self._session:
+            self._guest.parent.mkdir(parents=True, exist_ok=True)
             self._session = yt_dlp.YoutubeDL({
                 **_preset(),
                 # Its command line only writes errors down and goes on. Then a lost connection or "too many requests" would
                 # look like a video that does not exist, and half a playlist like a whole one.
                 "ignoreerrors": False,
                 "logger": self._listener, "quiet": True, "noprogress": True, "color": "never",
-                "cachedir": str(self.home / "cache" / "yt-dlp"),
+                "cachedir": str(self.home / "cache" / "yt-dlp"), "cookiefile": str(self._guest), "http_headers": self._browser(),
                 "compat_opts": {*(_preset().get("compat_opts") or ()), *(("no-certifi",) if self._computers_certificates else ())},
                 "extract_flat": "in_playlist",  # a playlist is a list, its videos are asked for one by one
                 # No part of a video itself: not the file, and none of the requests that prepare it.
@@ -123,6 +159,13 @@ class YouTube:
                 "extractor_args": {"youtube": {
                     "player_client": _clients(), "player_skip": ["js", "configs"], "skip": ["hls", "dash", "translated_subs"]}},
             })
+            try:
+                self._session.cookiejar  # noqa: B018 (it is read now)
+            except Exception as error:  # the file is damaged: then it is a new guest
+                log.info("the guest cannot be read: %s", error)
+                self._session = None
+                self._guest.unlink()  # raises when that is not the reason
+                return self._ydl()
         self._listener.warnings.clear()
         return self._session
 
@@ -138,11 +181,28 @@ class YouTube:
             # certificates at first, but can also use the list of the computer, as browsers do.
             log.info("the certificate was not accepted, trying again with those of this computer")
             self._computers_certificates = True
-            self.renew()
+            self.close()
             return self._run(work)
         if classify(said) == "unknown":  # the reason may have come before, as a warning
             said = next((w for kind in ("blocked", "network") for w in self._listener.warnings if classify(w) == kind), said)
         raise_for(said)
+
+    def get(self, url: str) -> bytes:
+        """Any address of YouTube, as the same visitor. Raises OSError, with a `code` when that is the answer."""
+        from yt_dlp.networking.exceptions import HTTPError
+
+        def work(ydl) -> tuple[bytes, int]:
+            try:
+                return ydl.urlopen(url).read(), 0
+            except HTTPError as error:
+                return b"", error.status
+        try:
+            said, code = self._run(work)
+        except (Blocked, NetworkProblem, Unavailable) as error:
+            raise OSError(str(error)) from error
+        if code:
+            raise net.Answer(code)
+        return said
 
     # --- a playlist ---
 
@@ -174,6 +234,7 @@ class YouTube:
     def details(self, video_id: str) -> dict:
         """Everything but the captions' text. `track` says where that is."""
         info = self._run(lambda ydl: ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False, process=False))
+        self._remember()
         if not info:
             raise Unavailable("unknown", "yt-dlp returned nothing")
         status = info.get("live_status")
@@ -205,12 +266,12 @@ class YouTube:
         }
 
     def captions(self, track: dict) -> dict:
-        """As yt-dlp saves subtitles: with its pause before, and its own retries."""
+        """As yt-dlp saves subtitles: with its pause before, its own retries, and all it has said about how to get them."""
         file = self.home / "cache" / "captions.json3"
         file.parent.mkdir(parents=True, exist_ok=True)
         file.unlink(missing_ok=True)
         try:
-            self._run(lambda ydl: ydl.dl(str(file), {"id": "captions", "title": "captions", "ext": "json3", "url": track["url"]}, subtitle=True))
+            self._run(lambda ydl: ydl.dl(str(file), {**track["given"], "id": "captions", "title": "captions"}, subtitle=True))
             cues = parse_json3(json.loads(file.read_text(encoding="utf-8", errors="replace")))
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise NetworkProblem(f"captions: {type(error).__name__}") from error
@@ -304,8 +365,7 @@ def choose_track(info: dict, lang: str | None = None) -> dict | None:
     """The spoken language, a person's captions before automatic ones, never a translation."""
     def track(code: str, formats: list[dict], kind: str) -> dict | None:
         found = next((f for f in formats if f.get("ext") == "json3" and "tlang=" not in f.get("url", "")), None)
-        return found and {"url": found["url"], "kind": kind, "code": code,
-                          "language": language_name(found.get("name")) or code}
+        return found and {"given": found, "kind": kind, "code": code, "language": language_name(found.get("name")) or code}
 
     people = [t for code, f in (info.get("subtitles") or {}).items() if code != "live_chat" and (t := track(code, f, "person"))]
     automatic = [t for code, f in (info.get("automatic_captions") or {}).items() if (t := track(code, f, "automatic"))]

@@ -39,8 +39,14 @@ class FakeYouTube:
     def pause(self):
         return type(self).between
 
-    def renew(self):
-        type(self).calls.append(("renew", None))
+    def close(self):
+        type(self).calls.append(("close", None))
+
+    def another(self):
+        type(self).calls.append(("another", None))
+
+    def get(self, url):
+        raise AssertionError("the tests replace check.ask")
 
     def _gate(self, what):
         type(self).calls.append(what)
@@ -66,6 +72,8 @@ class FakeYouTube:
 
     def details(self, vid):
         self._gate(("details", vid))
+        if "gone" in vid:
+            raise Unavailable("deleted")
         n = int(vid[3:])
         title = next((t for p in self.plan.values() for t in p["videos"] if int(t.split()[-1]) == n), f"Lecture {n}")
         for word, reason in (("MEMBERS", "members_only"), ("DELETED", "deleted"), ("LIVE", "live"), ("BROKEN", "unknown")):
@@ -115,7 +123,7 @@ if __name__ == "__main__":  # the real program with the stand-in, for tests that
         paths.downloads = lambda: Path(settings["downloads"])
     fast(settings.get("online", True))
     from yt2md import check
-    check.ask = lambda url: time.sleep(settings.get("check_delay", 0)) or {"state": check.WORKS, "title": url, "channel": None, "kind": "", "message": ""}
+    check.ask = lambda url, get: time.sleep(settings.get("check_delay", 0)) or {"state": check.WORKS, "title": url, "channel": None, "kind": "", "message": ""}
     if "between" in settings:
         FakeYouTube.between = (settings["between"],) * 2
     raise SystemExit(run(make_youtube=FakeYouTube))

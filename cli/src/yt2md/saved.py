@@ -127,6 +127,7 @@ def move(file: File, folder: Path, files: store.Store) -> Path:
     """Into the folder, which is made when it is not there. Never over another file."""
     if os.path.normcase(file.path.parent) == os.path.normcase(folder):
         return file.path
+    new = [p for p in (folder, *folder.parents) if not p.exists()]
     folder.mkdir(parents=True, exist_ok=True)
     name = file.path.name
     if os.name == "nt" and len(str(folder / name)) > 255:
@@ -134,7 +135,13 @@ def move(file: File, folder: Path, files: store.Store) -> Path:
     target, extra = folder / name, 2
     while target.exists():
         target, extra = folder / f"{Path(name).stem} ({extra}).md", extra + 1
-    store.carry(file.path, target)
+    try:
+        store.carry(file.path, target)
+    except OSError:
+        for made in new:
+            with contextlib.suppress(OSError):
+                made.rmdir()
+        raise
     file.path = target
     if file.run:
         file.record["file"] = _below(target, file.run["folder"])

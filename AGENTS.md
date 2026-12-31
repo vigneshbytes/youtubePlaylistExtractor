@@ -33,6 +33,22 @@ was. Wherever yt2md or its guide says `yt2md ...`, put the full path in its plac
 Ask first. Tell the person: it needs no administrator, makes one folder of about 200 MB, a shortcut and one entry in the PATH of
 this user, and downloads from GitHub and PyPI. It has a Python of its own in that folder. `yt2md uninstall` removes it again.
 
+**On Windows, look first whether the app you run in keeps a private copy of that folder,** as the Claude app does for its own commands. Then only you could see the
+installation. This makes an empty folder, looks where it ended up, and removes it. In PowerShell:
+
+```powershell
+$n = "yt2md-probe-$PID"; mkdir "$env:LOCALAPPDATA\$n" | Out-Null; Test-Path "$env:LOCALAPPDATA\Packages\*\LocalCache\Local\$n"; Remove-Item "$env:LOCALAPPDATA\$n"
+```
+
+In Git Bash:
+
+```sh
+n="yt2md-probe-$$"; mkdir "$LOCALAPPDATA/$n"; ls -d "$LOCALAPPDATA"/Packages/*/LocalCache/Local/$n 2>/dev/null && echo True || echo False; rmdir "$LOCALAPPDATA/$n"
+```
+
+`False` is fine. On `True`, do not install it yourself: ask the person to paste the line from the [README](README.md#windows) into a PowerShell window of their own.
+Afterwards run yt2md in a terminal that the app shows to the person, if it has one. From your own commands it may keep a second memory that only you see.
+
 After a yes, run the line for the system. It asks nothing. It takes one to three minutes, so allow ten.
 
 Windows, the same in PowerShell, Command Prompt and Git Bash:
@@ -51,10 +67,6 @@ It worked when it ends with "Everything is in order." and step 2 now shows a ver
 
 - Do not run it as administrator, and change nothing about antivirus or security. If it is blocked, tell the person.
 - Never install, update or remove the person's own Python, uv, yt-dlp or anything else for it. It does not use them.
-- On Windows, check once whether the app you run in keeps a private copy of that folder. Then only you could see the installation. In PowerShell
-  `Test-Path "$env:LOCALAPPDATA\Packages\*\LocalCache\Local\yt2md"`, in Git Bash `ls -d "$LOCALAPPDATA"/Packages/*/LocalCache/Local/yt2md`.
-  When there is one, run `uninstall --yes` with the full path, and ask the person to paste the line from the [README](README.md#windows)
-  into a PowerShell window of their own.
 
 ### 4. Get to know this computer
 
@@ -96,8 +108,9 @@ give me any text with YouTube links in it", or "I can make a workspace for your 
 - Put `--json` behind every command, and `--yes` behind saving. Quotes around every link and folder.
 - A playlist link saves **all** its videos. For fewer: `--limit 2`.
 - About 25 seconds for each video, on purpose. Give all links in one command, start it in the background, and look with `yt2md status --limit 1 --json`.
-- YouTube refuses now and then, often near the beginning. yt2md waits 10 minutes or longer and goes on by itself. Do not stop it, do not start a second
-  one, and use no VPN, proxy, cookies or sign-in to get around it. On exit code 4, tell the person, and try again some hours later.
+- YouTube refuses now and then, often near the beginning. yt2md waits 10 minutes or longer and goes on by itself. Do not stop it, and use no VPN, proxy,
+  cookies or sign-in to get around it. On exit code 4, tell the person, and try again some hours later.
+- More links while it is saving: just give them. They join it (`joined`), and that command is done.
 - To change something in SurfSense, it must be open (exit code 6). For looking and searching it need not be.
 - For more than one or two changes write a plan, and use `yt2md surfsense organize PLAN.json --wait --json`. A mistake in it changes nothing.
 - A new workspace shows up in SurfSense's window only after SurfSense was closed and opened again. Everything else shows up by itself.
@@ -132,6 +145,7 @@ The manual, with every option and what is tested and what is not: [README.md](RE
 - `uv run ruff check` and `uv run mypy`, both in `cli/`, must find nothing. They also see the parts that only run on Windows.
 - Whatever yt-dlp says when something goes wrong is tested with the real yt-dlp, in `test_whole.py`. A stand-in for it once hid that it did not say anything.
 - The version is in `cli/pyproject.toml`, `cli/uv.lock`, `cli/src/yt2md/__init__.py`, `cli/tests/windows/pc.py`, `CHANGELOG.md` and the README.
-- Do not ask YouTube more often or faster than now, and add nothing that gets around a refusal.
+- Do not ask YouTube more often or faster than now, and add nothing that gets around a refusal. Everything that is asked of YouTube goes through the one yt-dlp session in
+  `youtube.py`, as the same guest.
 - In SurfSense, yt2md deletes nothing and writes nothing into its folders or its database itself.
 - No names, addresses or paths of real people in the code, the tests or the logs.

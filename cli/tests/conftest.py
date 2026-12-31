@@ -59,7 +59,7 @@ def world(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(engine, "online", lambda: True)
     monkeypatch.setattr(system, "awake", __import__("contextlib").nullcontext)
     # No test asks YouTube. A code with "gone" in it does not exist.
-    monkeypatch.setattr(check, "ask", lambda url: check._no(check.BROKEN, "not_there", "YouTube has nothing at this link.") if "gone" in url else
+    monkeypatch.setattr(check, "ask", lambda url, get: check._no(check.BROKEN, "not_there", "YouTube has nothing at this link.") if "gone" in url else
                         {"state": check.WORKS, "title": f"Title of {url[-11:]}", "channel": "Open College", "kind": "", "message": ""})
     monkeypatch.setattr(check, "PAUSE", 0)
     monkeypatch.setattr(surfsense, "usual_places", lambda: [tmp_path / "surfsense"])

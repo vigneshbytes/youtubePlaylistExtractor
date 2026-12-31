@@ -20,6 +20,14 @@ def _trusted():
     return context
 
 
+class Answer(OSError):
+    """An answer, but not a good one."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__(f"HTTP {code}")
+        self.code = code
+
+
 def get(url: str, timeout: float) -> bytes:
     """Raises OSError. When there was an answer, but not a good one, that is an HTTPError with its `code`."""
     import urllib.request

@@ -15,7 +15,7 @@ VIDEO = "F9BZ5JsnjYM"
 
 def formats(name, *, translated=False):
     url = "https://www.youtube.com/api/timedtext?v=x&lang=en" + ("&tlang=en" if translated else "")
-    return [{"ext": e, "url": f"{url}&fmt={e}", "name": name} for e in ("vtt", "json3")]
+    return [{"ext": e, "url": f"{url}&fmt={e}", "name": name, "impersonate": True} for e in ("vtt", "json3")]
 
 
 @pytest.mark.parametrize("message, kind", [
@@ -51,7 +51,7 @@ def test_track_choice():
     person, named, other = formats("English"), formats("English - IITM-OD"), formats("German")
     automatic = {"en-orig": formats("English (Original)"), "en": formats("English")}
     assert choose_track({"subtitles": {"de": other, "en-eEY6OEpapPo": named, "live_chat": [{"ext": "json"}]}, "automatic_captions": automatic}) == \
-        {"url": named[1]["url"], "kind": "person", "code": "en-eEY6OEpapPo", "language": "English"}
+        {"given": named[1], "kind": "person", "code": "en-eEY6OEpapPo", "language": "English"}
     assert choose_track({"subtitles": {"de": other}, "automatic_captions": automatic})["code"] == "en-orig"
     assert choose_track({"subtitles": {"de": other}})["language"] == "German"
     several = {"ar": other, "de": other, "en": person, "hi": other}  # no automatic ones, so the spoken language is not known
@@ -72,6 +72,11 @@ def ytdlp(monkeypatch, tmp_path):
         def __init__(self, options):
             state["options"] = self.options = options
 
+        cookiejar = ()
+
+        def save_cookies(self):
+            state["saved"] = state.get("saved", 0) + 1
+
         def close(self):
             state["sessions"] += 1
 
@@ -83,7 +88,7 @@ def ytdlp(monkeypatch, tmp_path):
             return state["info"]
 
         def dl(self, name, info, subtitle=False):
-            assert subtitle and info["url"].startswith("https://")
+            assert subtitle and info["url"].startswith("https://") and info["impersonate"] is True and info["ext"] == "json3"  # all that yt-dlp had said
             Path(name).write_bytes(state["body"])
             return True, True
     youtube._preset()  # needs the real one, once
@@ -114,14 +119,14 @@ def test_refused(ytdlp):
     assert ytdlp["youtube"].details(VIDEO)["track"]
 
 
-def test_one_session_until_it_is_renewed(ytdlp):
+def test_one_session_until_it_is_closed(ytdlp):
     ytdlp["info"] = dict(INFO)
     y = ytdlp["youtube"]
     y.details(VIDEO)
     first = y._session
     y.details(VIDEO)
     assert y._session is first and ytdlp["sessions"] == 0
-    y.renew()
+    y.close()
     y.details(VIDEO)
     assert y._session is not first and ytdlp["sessions"] == 1
 
@@ -155,7 +160,7 @@ def test_network_trouble_is_told_apart(ytdlp):
 
 
 def test_empty_captions_are_a_failure_not_an_empty_file(ytdlp):
-    track = {"url": "https://x", "kind": "person", "language": "English"}
+    track = {"given": {"url": "https://x", "ext": "json3", "impersonate": True}, "kind": "person", "language": "English"}
     for body in (b"", b"<html>", b'{"events": []}'):
         ytdlp["body"] = body
         with pytest.raises(NetworkProblem):
@@ -177,7 +182,7 @@ def test_a_certificate_only_the_computer_knows(ytdlp, monkeypatch):
     monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", answer)
     ytdlp["info"] = dict(INFO)
     assert ytdlp["youtube"].details(VIDEO)["title"] == "W1_L0" and seen == [set(), {"no-certifi"}]
-    ytdlp["youtube"].renew()
+    ytdlp["youtube"].close()
     assert ytdlp["youtube"].details(VIDEO) and seen == [set(), {"no-certifi"}, {"no-certifi"}]  # it is remembered
     ytdlp["error"] = "certificate verify failed: the clock of this computer is wrong"
     with pytest.raises(NetworkProblem):
@@ -294,7 +299,7 @@ def test_the_real_ytdlp_tells_what_went_wrong(tmp_path, monkeypatch, status, exp
     monkeypatch.setattr("time.sleep", lambda _: None)
     y = YouTube(tmp_path)
     for ask in (lambda: y.details(VIDEO), lambda: y.playlist("PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab"),
-                lambda: y.captions({"url": "https://www.youtube.com/api/timedtext?v=x&fmt=json3", "kind": "person", "language": "English"})):
+                lambda: y.captions({"given": {"url": "https://www.youtube.com/api/timedtext?v=x&fmt=json3", "ext": "json3"}, "kind": "person", "language": "English"})):
         with pytest.raises(expected):
             ask()
 

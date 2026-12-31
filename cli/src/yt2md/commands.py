@@ -3,12 +3,12 @@
 import json
 import sqlite3
 import sys
+import time
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from yt2md import check, links, memory, paths, saved, surfsense, text
-from yt2md.engine import Interrupted
+from yt2md import check, engine, links, memory, paths, saved, surfsense, text, ui
 from yt2md.problems import Problem
 from yt2md.sources import WHERE, SourceCommands
 
@@ -33,12 +33,24 @@ class Commands(SourceCommands):
         found = links.scan(self.given(rest))
         if not found:
             raise Problem(2, f"There is no link in that text. A link looks like {links.EXAMPLE}", "no_links")
-        if len(found) > 1 and not self.args.offline:
+        verdicts, known, why_not, get = [], check.Known(self.home), "Its form is right. It was not looked up.", None
+        if wait := engine.resting(self.store):
+            why_not = f"Not looked up, because YouTube refused a short while ago. It is asked nothing for another {ui.about(wait)}."
+        elif not self.args.offline:
+            get = self.reader().get
+        if self.args.offline:
+            known.told.clear()
+        if len(found) > 1 and get:
             self.ui.say(f"Checking {len(found)} links...")
-        verdicts = []
-        for v in check.check(found, online=not self.args.offline):
-            verdicts.append(v)
-            self.ui.tell("link", _link_line(v), number=len(verdicts), **v)
+        try:
+            for v in check.check(found, known, get, why_not=why_not):
+                verdicts.append(v)
+                self.ui.tell("link", _link_line(v), number=len(verdicts), **v)
+        finally:
+            if get:
+                known.save()
+                if not self.store.now():  # the first video after it keeps its distance, too
+                    self.store.note_manners(last=time.time())
         count = {s: sum(v["state"] == s for v in verdicts) for s in (check.WORKS, check.BROKEN, check.UNSURE)}
         good = [v["url"] for v in verdicts if v["state"] != check.BROKEN]
         steps = []
@@ -185,7 +197,7 @@ class Commands(SourceCommands):
                         self.stop.here()
                     self.ui.tell("folder", f"{paths.short(target)}/" + (f"   ({paths.short(folder)} still holds other files)" if folder.exists() else ""),
                                  path=str(target), was=str(folder), result="renamed" if renamed else "moved", other_files_stayed=folder.exists())
-        except (OSError, Interrupted) as error:
+        except (OSError, engine.Interrupted) as error:
             why = f"{paths.short(now)} cannot be moved: {error.strerror or error}." if isinstance(error, OSError) else "Stopped."
             raise Problem(5 if isinstance(error, OSError) else 130, f"{why} {moved} files were moved before that.", "file" if isinstance(error, OSError) else None,
                           [("See where every file is now", "yt2md files --json")], changed=moved) from None

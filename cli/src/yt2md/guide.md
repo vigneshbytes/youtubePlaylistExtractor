@@ -33,9 +33,10 @@ Decide the structure yourself when the person leaves it to you: look at what is 
 3. Saving takes about 25 seconds for each video, with pauses on purpose, also between one command and the next. Give all
    links in one command, start it **in the background**, and look with `yt2md status --limit 1 --json` whenever you want: the first line is what
    it does now, the second its progress. After a refusal by YouTube it waits 10 to 60 minutes by itself, and starting it again does not shorten that
-   (`rest_left` in the first line says how many seconds are left). Do not stop it, do not start a
-   second one, and use no VPN, proxy or cookies to get around it. Everything else works meanwhile, except `move`, `rename`,
-   `organize` and `rebuild` for files on the computer (`busy`).
+   (`rest_left` in the first line says how many seconds are left). Do not stop it, and use no VPN, proxy or cookies to get around it.
+   **More links meanwhile:** just give them in another command. It ends at once with `joined`, and the running one does them next: its output and `status` show
+   them. Everything else works meanwhile, too, except `move`, `rename`, `organize` and `rebuild` for files on the computer (`busy`).
+   When the **internet goes away**, it waits up to 30 minutes (`no_internet`) and goes on by itself. If it gave up after that (exit code 5), `yt2md resume` goes on.
 4. The last line of nearly every command has `next`: what can be done now, with the command in `run`. Words in capitals in it, such as `N`,
    `ITEM` or `FOLDER`, are yours to fill in. These are proposals: what the person asked for comes first. An `error` line has a
    `kind`, which never changes, a `message` to pass on, and `next` too.
@@ -60,7 +61,9 @@ yt2md surfsense organize plan.json --wait --json       put files and sources whe
 For a long text, or on Windows, where quotes in quotes are difficult, write it to a file: `yt2md check --file notes.txt --json`.
 All JSON is plain ASCII, with other letters as `\u0917`, so no terminal can break a title or a path. Read it with a JSON reader.
 Without `--json`, Windows PowerShell breaks Hindi and other letters when it catches the output or sends it to a file with `>`. When the
-person wants a list in a file: `yt2md files --write "list.txt"`, also for `check`, `status`, `surfsense`, `remember`, `guide` and `doctor`.
+person wants a list in a file: `yt2md files --write "list.txt"`, also for `check`, `status`, `surfsense`, `remember`, `guide` and `doctor`. For a file that
+a person will read, leave `--json` out there. And do not redirect standard error in Windows PowerShell (`2>&1`): it dresses ordinary messages up as an error,
+`NativeCommandError`, though all is well. What counts is `$LASTEXITCODE`.
 
 ## Links
 
@@ -69,7 +72,8 @@ person wants a list in a file: `yt2md files --write "list.txt"`, also for `check
 `not_there` (deleted, mistyped or a private playlist), `cut_off`, `not_youtube`, `channel`, `search`, `clip`, `mix`,
 `needs_sign_in`, `names_nothing`, `damaged`. `unsure` has `restricted` or `not_checked`. Tell the person about the broken ones and ask for the right links.
 
-Saving several links checks them first and leaves the broken ones out. A link that names both a video and a playlist
+What `check` finds is known for an hour: saving the same links then leaves the broken ones out and asks nothing again. So check first, then save. Links that were
+not checked are tried when it is their turn, and those whose form is wrong are left out at once. A link that names both a video and a playlist
 needs `--video` or `--playlist`.
 
 A playlist link saves **all** of its videos. When the person wants fewer, `--limit N` saves only the first N that are not saved yet.
@@ -165,9 +169,10 @@ yt2md surfsense organize plan.json --workspace 5 --wait --json
 | `link`, `checked` | `check`, saving several links | `state`, `what`, `title`, `url`, `kind`, `message` |
 | `start` | saving | `run`, `title`, `to_do`, `folder`, `seconds_estimate` |
 | `video` | saving | `id`, `title`, `result`, `reason`, `file`, `done`, `to_do`, `percent`, `seconds_left` |
-| `wait`, `alive` | saving | why and how long it waits; `alive` comes every minute meanwhile |
+| `wait`, `alive` | saving | `reason`: `youtube_refusing` or `no_internet`, and how long it waits; `alive` comes every minute meanwhile |
+| `joined` | saving, while another one is | `links`, `place` in the line. Nothing more to do |
 | `end` | saving | `code`, `saved`, `left`, `missing`, `folder` |
-| `now`, `run`, `status` | `status`, `status r3`, `status --limit 1` | `now`: `doing` (null when nothing runs), `done`, `to_do`, `seconds_left`, `wait_left`, `rest_left`. `run`: one for each playlist, newest first. `status`: `runs`, `unfinished` |
+| `now`, `run`, `status` | `status`, `status r3`, `status --limit 1` | `now`: `doing` (null when nothing runs), `done`, `to_do`, `seconds_left`, `wait_left`, `rest_left`. `run`: one for each playlist, the one worked on last first. `status`: `runs`, `unfinished`, `in_line` |
 | `file`, `files`, `organized` | `files`, `move`, `rename`, `organize` | `video`, `title`, `language`, `file`, `was`, `folder`, `surfsense`; `moved`, `empty` |
 | `workspace` | `surfsense workspace` | `id`, `name`, `result`: `made` or `already_there` |
 | `folder`, `source`, `tree` | `surfsense tree` | `id`, `path`; `title`, `folder`, `status`, `file` |

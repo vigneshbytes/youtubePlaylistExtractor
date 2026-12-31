@@ -13,6 +13,7 @@ import sys
 import time
 import traceback
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn, TextIO
 
@@ -61,6 +62,8 @@ Every command takes --json, and then answers with one JSON object per line.
 
 
 WORST = [0, 3, 6, 2, 5, 1, 4, 130]  # exit codes, from the least to the most important
+ENOUGH = (1, 4, 5, 130)  # after these, the next link would fare no better
+PASSED_ON = ("out", "folder", "surfsense", "workspace", "wait", "again", "lang", "limit", "all", "video", "playlist", "retry_skipped", "dry_run")  # with links that join
 
 
 class Parser(argparse.ArgumentParser):
@@ -152,19 +155,102 @@ class App(Commands):
             with self.alone():
                 return self.rebuild(rest)
         self.saving = True
+        if name == "resume":
+            return self.in_turn(lambda: self.resume(rest))
+        if rest or a.file:
+            wanted, flagged = self.usable(self.given(rest))
+            if a.surfsense is not None:
+                a.surfsense = folder_there(a.surfsense)
+                self.surfsense_ready()
+            try:
+                code = self.in_turn(lambda: self.do_links(wanted))
+            except Problem as problem:
+                if problem.kind != "busy" or a.dry_run or not (self.store.now() or {}).get("joins"):
+                    raise
+                code = self.join(wanted)
+            return max(code, 3 if flagged else 0, key=WORST.index)
+        if not self.ui.interactive:
+            raise Problem(2, f'Give a link: yt2md "{links.EXAMPLE}"')
+        self.guided = True
         with self.alone():
-            if name == "resume":
-                return self.resume(rest)
-            if rest or a.file:
-                wanted, flagged = self.usable(self.given(rest))
-                if a.surfsense is not None:
-                    a.surfsense = folder_there(a.surfsense)
-                    self.surfsense_ready()
-                return max(self.do_links(wanted), 3 if flagged else 0, key=WORST.index)
-            if not self.ui.interactive:
-                raise Problem(2, f'Give a link: yt2md "{links.EXAMPLE}"')
-            self.guided = True
             return self.guide()
+
+    # --- one visit to YouTube, however many commands ---
+
+    def in_turn(self, first: Callable[[], int]) -> int:
+        """`first`, and then the links that were given to other yt2mds meanwhile. YouTube sees one visitor who takes
+        one video after another, and not several who come and go."""
+        code, begun, failed = 0, False, None
+        while True:
+            try:
+                with self.alone():
+                    self.store.joins = True
+                    self.store.live(None)
+                    try:
+                        if not begun:
+                            begun = True
+                            try:
+                                code = first()
+                            except Problem as problem:
+                                code, failed = problem.code, problem
+                        while code not in ENOUGH and (job := self.store.first_in_line()):
+                            if failed:
+                                self.ui.problem(failed)
+                                failed = None
+                            code = max(code, self.do_job(*job), key=WORST.index)
+                    finally:
+                        self.store.joins = False
+                        self.store.live(None)
+            except Problem as problem:
+                if not begun or problem.kind != "busy":
+                    raise
+                break  # another one has taken over, and with it whatever is in the line
+            if code in ENOUGH or not self.store.line():  # it may have been given at the very last moment
+                break
+        if failed:
+            raise failed
+        return code
+
+    def join(self, wanted: list[links.Link]) -> int:
+        """For the yt2md that is saving right now. Mistakes are said here, where somebody reads them."""
+        wanted = [self.one_of_both(link) for link in wanted]
+        a = self.args
+        if a.folder:
+            self.named()
+        if a.out:
+            folder = self.memory.folder(a.out)
+            if problem := folder_problem(folder, create=True):
+                raise Problem(5, problem)
+            a.out = str(folder)
+        self.store.join({"links": [[link.playlist, link.video] for link in wanted], "options": {name: getattr(a, name) for name in PASSED_ON}})
+        place = len(self.store.line())
+        try:
+            return self.in_turn(lambda: 0)  # it may have ended in this very moment
+        except Problem as problem:
+            if problem.kind != "busy":
+                raise
+        self.ui.done("joined", f"Another yt2md is saving right now, and does {'this' if len(wanted) == 1 else 'these'} next, in the same visit to YouTube. Nothing more to do here.",
+                     links=len(wanted), place=place, next=[("See how far it is", "yt2md status --limit 1 --json")])
+        return 0
+
+    def do_job(self, file: Path, job: dict) -> int:
+        """What `join` has written down. It stays in the line when it could not be done now."""
+        mine, asks = self.args, self.ui.interactive
+        try:
+            self.args = argparse.Namespace(**{**vars(mine), **{k: v for k, v in job["options"].items() if k in PASSED_ON}})
+            self.ui.interactive = False  # whoever sits here has not given these
+            code = self.do_links([links.Link(*link) for link in job["links"]])
+        except Problem as problem:
+            self.ui.problem(problem)
+            code = problem.code
+        except Exception:
+            file.unlink(missing_ok=True)  # or it would end every yt2md from now on
+            raise
+        finally:
+            self.args, self.ui.interactive = mine, asks
+        if code not in ENOUGH:
+            file.unlink(missing_ok=True)
+        return code
 
     def new_file(self, name: str) -> TextIO:
         """For --write. Never over something that is there: a slip of the hand must not cost anybody a file."""
@@ -178,8 +264,8 @@ class App(Commands):
             raise Problem(5, f"{paths.short(path)} cannot be written: {error.strerror or error}.", "file") from None
 
     def usable(self, said: str) -> tuple[list[links.Link], int]:
-        """The links to work on, and how many had to be left out. With several, they are looked up first,
-        so a broken one is told now and not after hours."""
+        """The links to work on, and how many had to be left out: those that cannot be right, and those that a check has
+        just found broken. The others are not looked up before their turn: that would be one more question for each."""
         found = links.scan(said)
         good = [f.link for f in found if f.link]
         if not good:
@@ -190,9 +276,9 @@ class App(Commands):
         if len(found) == 1:
             return good, 0
         verdicts = []
-        for v, f in zip(check.check(found, online=not self.args.dry_run), found, strict=True):
+        for v, f in zip(check.check(found, check.Known(self.home), why_not="It is looked up when it is its turn."), found, strict=True):
             verdicts.append((v, f))
-            self.ui.tell("link", f"  {'works' if v['state'] == check.WORKS else 'BROKEN, left out' if v['state'] == check.BROKEN else 'not sure, tried anyway'}: "
+            self.ui.tell("link", f"  {'works' if v['state'] == check.WORKS else 'BROKEN, left out' if v['state'] == check.BROKEN else 'to be tried'}: "
                          f"{v['title'] or v['text'][:90]}" + (f"  ({v['message']})" if v["message"] else ""), number=len(verdicts), **v)
         good = [f.link for v, f in verdicts if v["state"] != check.BROKEN]
         if not good:
@@ -271,7 +357,7 @@ class App(Commands):
             left = max(0, now["until"] - time.time()) if now.get("until") else None
             words = " ".join(filter(None, [f"Working now on {now['run']}:" if now.get("run") else "Working now:", f"{now['done']} of {now['to_do']} done," if "done" in now else "",
                                            now["doing"], f"{text.one_line(now.get('title'))[:60]}" if now.get("title") else "", f"({ui.about(left)} left)" if left else ""]))
-            self.ui.tell("now", words, **{k: v for k, v in now.items() if k not in ("until", "since")}, **({"wait_left": round(left)} if left is not None else {}), quiet_for=round(time.time() - now.get("since", time.time())))
+            self.ui.tell("now", words, **{k: v for k, v in now.items() if k not in ("until", "since", "joins")}, **({"wait_left": round(left)} if left is not None else {}), quiet_for=round(time.time() - now.get("since", time.time())))
         elif wait or self.args.json:
             self.ui.tell("now", f"YouTube refused a short while ago. It is asked nothing for another {ui.about(wait)}.", doing=None, **({"rest_left": round(wait)} if wait else {}))
         for run in shown:
@@ -283,10 +369,15 @@ class App(Commands):
                 self.ui.say(f"{run['run']:<5}{n['saved']:>4} of {n['total']:<4} {state:<10} {text.one_line(run['title'])[:50]}   {paths.short(run['folder'])}")
                 for video in ui.unsaved(run):
                     self.ui.say(f"          not saved: {ui.missing(video)}")
-        waiting = [r for r in runs if not r["finished"]]
+        waiting, line = [r for r in runs if not r["finished"]], len(self.store.line())
         more = f"  and {len(runs) - len(shown)} more" if len(runs) > len(shown) else "" if runs else "No runs yet."
-        steps = [("Look again in some minutes. It goes on by itself", "yt2md status --limit 1")] if now else [("Continue", f"yt2md resume {waiting[0]['run']}")] if waiting else []
-        self.ui.done("status", more, runs=len(runs), unfinished=len(waiting), next=steps)
+        more = "\n".join(filter(None, [more, f"  {line} more {'was' if line == 1 else 'were'} given meanwhile, and come next." if line else ""]))
+        steps = [("Do what was given and not done yet", "yt2md resume")] if line else []
+        if now:
+            steps = [("Look again in some minutes. It goes on by itself", "yt2md status --limit 1")]
+        elif waiting:
+            steps = [("Continue", f"yt2md resume {waiting[0]['run']}")]
+        self.ui.done("status", more, runs=len(runs), unfinished=len(waiting), in_line=line, next=steps)
         return 0
 
     def resume(self, rest: list[str]) -> int:
@@ -297,7 +388,8 @@ class App(Commands):
             run = next((r for r in runs if not r["finished"]), None) or \
                 next((r for r in runs if any(v["status"] == store.FAILED for v in r["videos"].values())), None)
             if not run:
-                self.ui.done("nothing_to_do", "Nothing to continue.")
+                if not self.store.line():
+                    self.ui.done("nothing_to_do", "Nothing to continue.")
                 return 0
         return self.go(run)
 
@@ -376,23 +468,27 @@ class App(Commands):
                 self.ui.problem(problem)
                 code = problem.code
             worst = max(worst, code, key=WORST.index)
-            if code in (1, 4, 5, 130):
+            if code in ENOUGH:
                 break
         return worst
 
+    def one_of_both(self, link: links.Link) -> links.Link:
+        if not link.both:
+            return link
+        if self.args.video or self.args.playlist:
+            return link.only("video" if self.args.video else "playlist")
+        if self.ui.interactive:
+            answer = self.ui.ask("This link has a video and a playlist. 1 = just the video, 2 = the whole playlist [2]: ", "2")
+            return link.only("video" if answer == "1" else "playlist")
+        raise Problem(2, "This link has a video and a playlist. Add --video or --playlist.")
+
     def do_link(self, link: links.Link) -> int:
-        if link.both:
-            if self.args.video or self.args.playlist:
-                link = link.only("video" if self.args.video else "playlist")
-            elif self.ui.interactive:
-                answer = self.ui.ask("This link has a video and a playlist. 1 = just the video, 2 = the whole playlist [2]: ", "2")
-                link = link.only("video" if answer == "1" else "playlist")
-            else:
-                raise Problem(2, "This link has a video and a playlist. Add --video or --playlist.")
+        link = self.one_of_both(link)
         return self.go(self.look_up_playlist(link.playlist) if link.playlist else self.single_video(link.video))
 
     def look_up_playlist(self, playlist_id: str) -> dict:
         self.ui.say("Looking up the playlist...")
+        self.store.live({"doing": "looking up the playlist"})
         listing = self.ask_youtube(lambda yt: yt.playlist(playlist_id))
         found = listing["videos"]
         if not found:
@@ -435,7 +531,6 @@ class App(Commands):
             worker.rest()
             return worker.patiently(work, youtube)
         except Blocked:
-            worker.refused(engine.REST)
             raise Problem(4, "YouTube is refusing requests from your connection right now. Try again in a few hours.") from None
         except NoPlaylist:
             raise Problem(2, "YouTube would not open this playlist. It may be private, deleted or mistyped.") from None
@@ -846,7 +941,7 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
         app.ui.close()
         signal.signal(signal.SIGINT, old)
         if app.youtube and code != 130 and not problem:
-            app.youtube.renew()
+            app.youtube.close()
         if args.write and sys.stdout is not screen:
             file, sys.stdout = sys.stdout, screen
             with contextlib.suppress(OSError):

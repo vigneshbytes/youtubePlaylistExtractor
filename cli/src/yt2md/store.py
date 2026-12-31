@@ -79,6 +79,7 @@ class Store:
         self.runs = home / "runs"
         self.raw = home / "raw"
         self._lock: IO | None = None
+        self.joins = False  # whether links that are given meanwhile are taken over
 
     def prepare(self) -> None:
         for folder in (self.runs, self.raw):
@@ -123,6 +124,8 @@ class Store:
 
     def live(self, what: dict | None) -> None:
         file = self.home / "now.json"
+        if self.joins:
+            what = {**(what or {"doing": "between two links"}), "joins": True}
         try:
             if what is None:
                 file.unlink(missing_ok=True)
@@ -150,7 +153,8 @@ class Store:
 
     def manners(self) -> dict[str, float]:
         """`last`: when a video was last asked for. `refused`: when YouTube last refused. `until`: ask nothing
-        before then. `slower`: what the pauses were multiplied by."""
+        before then. `slower`: what the pauses were multiplied by. `times`: refusals that are not forgiven yet, and
+        `calm`: videos since the last one."""
         try:
             told = json.loads((self.home / "youtube.json").read_text(encoding="utf-8"))
             return {str(k): float(v) for k, v in told.items()}
@@ -161,19 +165,36 @@ class Store:
         self.prepare()
         write_file(self.home / "youtube.json", json.dumps({**self.manners(), **new}))
 
+    # --- links that were given while others were being saved ---
+
+    def join(self, job: dict) -> None:
+        self.prepare()
+        write_file(self.runs / f"next-{time.time_ns()}.job", json.dumps(job, ensure_ascii=False))
+
+    def line(self) -> list[Path]:
+        return sorted(self.runs.glob("next-*.job"))
+
+    def first_in_line(self) -> tuple[Path, dict] | None:
+        for file in self.line():
+            try:
+                return file, json.loads(file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                file.unlink(missing_ok=True)
+        return None
+
     # --- runs ---
 
     def _path(self, kind: str, key: str) -> Path:
         return self.runs / f"{kind}-{key}.json"
 
     def all(self) -> list[dict]:
-        """Newest first."""
+        """Those that were worked on last come first. Moving their files does not count."""
         found = {}
         for path in self.runs.glob("*.json*"):
             name = path.name.removesuffix(".bak")
             if name.endswith(".json") and name not in found and (run := self._read(self.runs / name)):
                 found[name] = run
-        return sorted(found.values(), key=lambda r: r["updated"], reverse=True)
+        return sorted(found.values(), key=lambda r: r.get("worked") or r["updated"], reverse=True)
 
     def find(self, kind: str, key: str) -> dict | None:
         return self._read(self._path(kind, key))

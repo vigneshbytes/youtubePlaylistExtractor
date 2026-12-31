@@ -7,6 +7,7 @@ from pathlib import Path
 
 from yt2md import engine, memory, saved, store, surfsense, ui
 from yt2md.problems import Problem
+from yt2md.youtube import YouTube
 
 SURFSENSE = ("find", "tree", "search", "read", "workspace", "mkdir", "add", "move", "rename", "organize")
 WHERE = '--to "Maths/Week 1"'
@@ -31,6 +32,10 @@ class SourceCommands:
     store: store.Store
     memory: memory.Memory
     stop: engine.Stop
+    home: Path
+
+    def reader(self, lang: str | None = None) -> YouTube:
+        raise NotImplementedError
 
     def given(self, rest: list[str]) -> str:
         raise NotImplementedError

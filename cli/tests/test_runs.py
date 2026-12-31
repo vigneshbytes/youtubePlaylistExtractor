@@ -93,7 +93,7 @@ def test_nothing_new(world):
 
 
 def test_refused_waits_and_goes_on_every_time(world):
-    """Not only the first time: the count starts again with every video that is saved."""
+    """As long as something is saved in between, it is worth going on."""
     world.playlist(*[f"Lecture {n}" for n in range(1, 7)])
     details = world.youtube.details
     tries = {}
@@ -109,7 +109,32 @@ def test_refused_waits_and_goes_on_every_time(world):
     finally:
         world.youtube.details = details
     assert done.code == 0 and done.event("end")[0]["saved"] == 6 and len(done.event("wait")) == 6
-    assert world.youtube.calls.count(("renew", None)) >= 6  # each time as a new session
+    assert ("another", None) not in world.youtube.calls  # and as the same visitor
+
+
+def test_a_refusal_is_not_forgiven_by_one_video(world, monkeypatch):
+    """On a real computer, ten minutes were enough for exactly one video. Then it has to be longer."""
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (600, 1800, 3600))
+    monkeypatch.setattr(engine, "CALM", 3)
+    monkeypatch.setattr(world.youtube, "between", (10, 10))
+    waits, pauses, details = [], [], world.youtube.details
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: (waits if why else pauses).append(s))
+    refuse = {"vid00000002", "vid00000003", "vid00000004", "vid00000005", "vid00000010"}
+
+    def refuses_once(self, video):
+        if video in refuse:
+            refuse.remove(video)
+            raise Blocked("not a bot")
+        return details(self, video)
+    monkeypatch.setattr(world.youtube, "details", refuses_once)
+    world.playlist(*[f"Lecture {n}" for n in range(1, 12)])
+    assert world.run(LINK, *NOW, "--limit", "3").code == 0
+    assert waits == [600, 1800]
+    known = store.Store(world.home).manners()
+    assert (known["times"], known["calm"]) == (2, 1)
+    store.Store(world.home).note_manners(until=0)
+    assert world.run("resume", *NOW).code == 0
+    assert waits == [600, 1800, 3600, 3600, 600]  # it counts on in the next command. After three good videos in a row all is forgiven
 
 
 def test_refused_again_and_again_waits_longer_then_stops_and_rests(world, monkeypatch):
@@ -206,8 +231,9 @@ def test_starting_again_does_not_shorten_the_wait(world, monkeypatch):
             raise engine.Interrupted
     monkeypatch.setattr(engine.Engine, "pause", closed)
     world.youtube.blocks = 1
-    assert world.run(LINK, *NOW).code == 4 and not waits  # refused at the list already
-    store.Store(world.home).note_manners(until=0, refused=0, slower=1)
+    assert world.run(LINK, *NOW).code == 130 and waits == [(600, "youtube_refusing")]  # refused at the list already
+    waits.clear()
+    store.Store(world.home).note_manners(until=0, refused=0)
     details, asked = world.youtube.details, []
     monkeypatch.setattr(world.youtube, "details", lambda self, v: (_ for _ in ()).throw(Blocked("not a bot")) if not asked and not asked.append(v) else details(self, v))
     assert world.run(LINK, *NOW).code == 130 and waits == [(600, "youtube_refusing")]
@@ -509,7 +535,7 @@ def test_status(world):
     assert line.startswith("r1") and "1 of 2" in line and "1 left" in line
     seen = world.run("status", "--json")
     assert seen.events[0] == {"event": "now", "doing": None} and seen.event("run")[0]["left"] == 1
-    assert seen.events[-1] == {"event": "status", "runs": 1, "unfinished": 1, "next": [{"why": "Continue", "run": "yt2md resume r1"}]}
+    assert seen.events[-1] == {"event": "status", "runs": 1, "unfinished": 1, "in_line": 0, "next": [{"why": "Continue", "run": "yt2md resume r1"}]}
 
 
 def test_status_of_one_playlist_or_the_newest(world):
@@ -544,7 +570,7 @@ def test_all_links_of_a_command_share_one_session(world, monkeypatch):
     monkeypatch.setattr(world.youtube, "__init__", lambda self, *a, **k: (made.append(self), init(self, *a, **k))[1])
     world.playlist("Lecture 1", "Lecture 2")
     assert world.run(f"{LINK} https://youtu.be/vid00000003 https://youtu.be/vid00000004", *NOW).code == 0
-    assert len(made) == 1 and world.youtube.calls.count(("renew", None)) == 1  # closed once, at the end
+    assert len(made) == 1 and world.youtube.calls.count(("close", None)) == 1  # at the end
     world.run(LINK, *NOW, "--lang", "hi")
     assert "Hindi" in world.read("Lecture 1 (2).md")
 
@@ -842,3 +868,123 @@ def test_uninstalling_after_a_kill_leaves_nothing(world, monkeypatch):
     world.run("remember", "study", str(world.out))
     (world.home / ".now.json.123.tmp").write_text("{")
     assert world.run("uninstall", "--yes").code == 0 and not world.home.exists()
+
+
+# --- links that are given while others are being saved ---
+
+def test_links_given_meanwhile_join_the_running_visit(tmp_path):
+    """Two commands of an assistant, a moment apart. YouTube sees one visitor, and nobody is told to come back later."""
+    import subprocess
+    import sys
+    down = tmp_path / "Downloads"
+    down.mkdir()
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "YT2MD_HOME": str(tmp_path / "tool"),
+           "YT2MD_FAKE": json.dumps({"plan": {PL: {"title": "Maths", "videos": [f"Lecture {n}" for n in range(1, 5)]}}, "downloads": str(down), "delay": 0.25})}
+
+    def yt2md(*args):
+        return subprocess.Popen([sys.executable, Path(__file__).with_name("fake.py"), *args, "--yes", "--json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    first = yt2md(LINK)
+    said = [json.loads(first.stdout.readline()) for _ in range(2)]
+    assert [e["event"] for e in said] == ["start", "video"]
+    joined = [yt2md(f"https://youtu.be/vid0000000{n}", "--out", str(tmp_path / "Other"), "--folder", f"Week {n}") for n in (7, 8)]
+    for n, process in enumerate(joined, 1):
+        told = json.loads(process.communicate(timeout=20)[0])
+        assert process.returncode == 0 and (told["event"], told["links"]) == ("joined", 1) and told["place"] in (1, 2), told
+    wrong = yt2md(f"https://www.youtube.com/watch?v=vid00000007&list={PL}")  # a mistake is said at once, to whoever made it
+    assert json.loads(wrong.communicate(timeout=20)[0])["kind"] == "input" and wrong.returncode == 2
+    said += [json.loads(line) for line in first.communicate(timeout=30)[0].splitlines()]
+    assert first.returncode == 0 and [e["saved"] for e in said if e["event"] == "end"] == [4, 1, 1]
+    assert sorted(p.relative_to(tmp_path / "Other").as_posix() for p in (tmp_path / "Other").rglob("*.md")) == ["Week 7/Lecture 7.md", "Week 8/Lecture 8.md"]
+    assert not list((tmp_path / "tool/runs").glob("*.job")) and not (tmp_path / "tool/now.json").exists()
+
+
+def waiting_line(world, *links, **options):
+    files = store.Store(world.home)
+    files.join({"links": [[None, link] for link in links], "options": options})
+    return files
+
+
+def test_what_was_given_at_the_very_last_moment_is_done_too(world, monkeypatch):
+    unlock, given = store.Store.unlock, []
+
+    def at_the_end(self):
+        unlock(self)
+        if not given:
+            given.append(waiting_line(world, "vid00000002"))
+    monkeypatch.setattr(store.Store, "unlock", at_the_end)
+    done = world.run("https://youtu.be/vid00000001", *NOW)
+    assert done.code == 0 and world.fetched() == ["vid00000001", "vid00000002"] and not given[0].line()
+
+
+def test_the_line_goes_on_after_a_link_that_does_not_exist(world):
+    files = waiting_line(world, "vid00000002")
+    done = world.run("https://www.youtube.com/playlist?list=PLmissing00000", *NOW)
+    assert done.code == 2 and done.event("error") and world.fetched() == ["vid00000002"] and not files.line()
+
+
+def test_what_could_not_be_done_stays_in_the_line(world):
+    """Stopped, or refused for good: `status` says so, and `resume` goes on with it."""
+    files = waiting_line(world, "vid00000002", folder="Later")
+    world.youtube.blocks = 99
+    assert world.run("https://youtu.be/vid00000001", *NOW).code == 4 and len(files.line()) == 1
+    assert world.run("status", "--json").event("status")[0]["in_line"] == 1 and "1 more was given" in world.run("status").out
+    world.youtube.blocks = 0
+    done = world.run("resume", *NOW)
+    assert done.code == 0 and not files.line() and world.fetched()[-2:] == ["vid00000001", "vid00000002"] and (world.out / "Later/Lecture 2.md").is_file()
+    files = waiting_line(world, "vid00000003")
+    assert world.run("resume", *NOW).code == 0 and not files.line() and world.fetched()[-1] == "vid00000003"  # also when no run is unfinished
+
+
+def test_a_damaged_line_ends_nobody(world, monkeypatch):
+    files = waiting_line(world, "vid00000002")
+    files.line()[0].write_text("{")
+    assert world.run("https://youtu.be/vid00000001", *NOW).code == 0 and not files.line()
+    (files.runs / "next-1.job").write_text('{"links": [["a", "b", "c"]], "options": {}}')
+    assert world.run("https://youtu.be/vid00000003", *NOW).code == 1 and not files.line()  # once, and not every time from now on
+    assert world.run("https://youtu.be/vid00000004", *NOW).code == 0
+
+
+def test_only_somebody_who_saves_can_be_joined(world):
+    """Not somebody who is updating, or a window that waits for an answer."""
+    other = store.Store(world.home)
+    other.lock()
+    try:
+        done = world.run("https://youtu.be/vid00000001", *NOW)
+        assert done.code == 5 and done.event("error")[0]["kind"] == "busy" and not other.line()
+        other.joins = True
+        other.live(None)
+        assert world.run("https://youtu.be/vid00000001", *NOW, "--dry-run").event("error")[0]["kind"] == "busy"
+        (world.out / "file").write_text("")
+        assert world.run("https://youtu.be/vid00000001", *NOW, "--out", str(world.out / "file")).code == 5 and not other.line()
+        done = world.run("https://youtu.be/vid00000001 https://vimeo.com/1", *NOW)
+        assert done.code == 3 and done.event("joined")[0]["links"] == 1 and len(other.line()) == 1
+        assert "does this next" in world.run("https://youtu.be/vid00000002", "--yes").out
+    finally:
+        other.unlock()
+
+
+def test_a_failed_move_leaves_no_empty_folder(world, monkeypatch):
+    world.playlist("Lecture 1")
+    world.run(LINK, *NOW)
+    monkeypatch.setattr(store, "carry", lambda *_: (_ for _ in ()).throw(PermissionError(13, "in use")))
+    assert world.run("move", "vid00000001", "--to", "A/B/C").code == 5 and not (world.out / "Maths： part 1/A").exists()
+
+
+def test_status_names_the_run_that_was_worked_on_last(world):
+    """Moving files of another run does not make that one the newest."""
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW, "--limit", "1")
+    world.youtube.blocks = 99
+    world.run("https://youtu.be/vid00000007", *NOW)
+    world.run("move", "vid00000001", "--to", "Week 1")
+    seen = world.run("status", "--json")
+    assert [r["run"] for r in seen.event("run")] == ["r2", "r1"] and seen.event("status")[0]["next"][0]["run"] == "yt2md resume r2"
+
+
+def test_status_says_that_it_waits_for_the_internet(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: seen.append(json.loads((world.home / "now.json").read_text())["doing"]))
+    answers = iter([False, True])
+    monkeypatch.setattr(engine, "online", lambda: next(answers, True))
+    world.youtube.offline = 1
+    assert world.run("https://youtu.be/vid00000001", *NOW).code == 0 and "waiting: no_internet" in seen

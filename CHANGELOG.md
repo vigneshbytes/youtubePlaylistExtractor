@@ -2,6 +2,30 @@
 
 Get the newest version with `yt2md update`. How everything works: [README](README.md).
 
+## 0.6.0
+
+**One visit to YouTube, however many commands.** Until now every command was a new visitor, link checks were yet another one, and after a refusal yt2md
+came back as somebody new. Now yt-dlp does its work as when you give it everything at once:
+
+- The next command is the **same guest** as the last one, as with a browser. No account, no sign-in. The note for it is in yt2md's own folder.
+- **Links given while others are being saved join them.** A second command ends at once with `joined`, and the running one does its links next. Until now it was
+  sent away as `busy`.
+- Links are **checked once**, slowly, by yt-dlp too, and not at all while YouTube is left alone. Saving right after a check asks nothing again.
+- yt-dlp gets back **all it has said** about how to fetch the captions, not only their address.
+
+**Refusals**
+
+- The waits **count on**: 10 minutes, then 30, then an hour, also when a video was saved in between, and also in the next command. Ten good videos in a row, and
+  all is forgiven.
+- As long as videos get through, it goes on and does not give up.
+- A playlist that is refused while it is looked up is waited for, too.
+
+**Small things**
+
+- `status` says when it waits for the internet, names the playlist that was worked on last, and says how many links are waiting in line.
+- A move that failed leaves no empty folder behind.
+- For assistants: on Windows, look for a private copy of the folder *before* installing. The guide explains a lost connection, and two peculiarities of PowerShell.
+
 ## 0.5.0
 
 From an audit of the whole program.

@@ -3,12 +3,15 @@ The other tests replace yt-dlp, so they cannot see how it says that something we
 
 import io
 import json
+import time
+from http.cookiejar import Cookie
 
 import pytest
-from yt2md import cli, engine, youtube
-from yt_dlp import YoutubeDL
+from yt2md import check, cli, engine, net, store, youtube
+from yt_dlp import YoutubeDL, version
 from yt_dlp.networking.common import Response
 from yt_dlp.networking.exceptions import HTTPError, TransportError
+from yt_dlp.utils import networking
 
 LINKS = " ".join(f"https://youtu.be/aaaaaaaaaa{n}" for n in range(1, 7))
 THIRD = "aaaaaaaaaa3"
@@ -32,19 +35,30 @@ def site(world, monkeypatch):
             monkeypatch.setattr("time.sleep", lambda _: None)
             return world.run(*args)
 
+        def guest(self, n):
+            return next((c.value for c in self.seen[n][0] if c.name == "VISITOR_INFO1_LIVE"), None)
+
     site = Site()
-    site.asked = []
+    site.asked, site.seen, site.guests = [], [], 0
     owner = {"videoSecondaryInfoRenderer": {"owner": {"videoOwnerRenderer": {"title": {"runs": [{"text": "IIT"}]}}}}}
     around = {"contents": {"twoColumnWatchNextResults": {"results": {"results": {"contents": [{"videoPrimaryInfoRenderer": {}}, owner]}}}}}
 
     def urlopen(self, request):
         url = request if isinstance(request, str) else request.url
         what = url.split("?")[0].rsplit("/", 1)[1]
-        video = url.split("v=")[1][:11] if "v=" in url else json.loads(request.data)["videoId"]
+        if what == "oembed":
+            video = url[-11:]
+            site.trouble(what, video)
+        else:
+            video = url.split("v=")[1][:11] if "v=" in url else json.loads(request.data)["videoId"]
         site.asked.append((what, video))
+        site.seen.append((self.cookiejar.get_cookies_for_url("https://www.youtube.com/"), self.params["http_headers"]["User-Agent"]))
+        if not any(c.name == "VISITOR_INFO1_LIVE" for c in site.seen[-1][0]):  # somebody new gets a number, as from the real one
+            site.guests += 1
+            self.cookiejar.set_cookie(Cookie(0, "VISITOR_INFO1_LIVE", f"guest{site.guests}", None, False, ".youtube.com", True, True, "/", True, True, time.time() + 9e6, False, None, None, {}))
         said = player(video, site.trouble(what, video))
         body = {"watch": f"<script>var ytInitialPlayerResponse = {json.dumps(said)};</script><script>var ytInitialData = {json.dumps(around)};</script>", "player": json.dumps(said),
-                "next": json.dumps(around), "timedtext": json.dumps({"events": [{"tStartMs": 0, "dDurationMs": 900, "segs": [{"utf8": f"Hello from {video}. "}]}]})}[what].encode()
+                "next": json.dumps(around), "oembed": json.dumps({"title": "A title", "author_name": "IIT"}), "timedtext": json.dumps({"events": [{"tStartMs": 0, "dDurationMs": 900, "segs": [{"utf8": f"Hello from {video}. "}]}]})}[what].encode()
         return Response(io.BytesIO(body), url, {"Content-Type": "text/html" if what == "watch" else "application/json", "Content-length": str(len(body))})
     monkeypatch.setattr(YoutubeDL, "urlopen", urlopen)
     monkeypatch.setattr(youtube.YouTube, "pause", lambda self: (0, 0))
@@ -126,3 +140,44 @@ def test_youtube_has_changed_everything(site):
     site.trouble = lambda what, video: {"status": "ERROR", "reason": "Something nobody has seen before"}
     done = site.run(LINKS, "--yes", "--json")
     assert done.code == 1 and len({v for _, v in site.asked}) == 5
+
+
+def test_every_command_is_the_same_guest(site, world, monkeypatch):
+    """As a browser is. yt-dlp alone would be somebody new at every start, with another version of Chrome."""
+    monkeypatch.setattr(check, "ask", REAL_ASK)
+    for n, agent in enumerate(("Chrome/153", "Chrome/157", "Chrome/159"), 1):
+        monkeypatch.setitem(networking.std_headers, "User-Agent", agent)
+        assert site.run("check", f"https://youtu.be/aaaaaaaaaa{n}", "--json").code == 0
+        assert site.run(f"https://youtu.be/aaaaaaaaaa{n}", "--yes", "--json").code == 0
+    assert len(site.seen) == 12 and site.guests == 1 and {site.guest(n) for n in range(1, 12)} == {"guest1"}
+    assert {agent for _, agent in site.seen} == {"Chrome/153"}
+    monkeypatch.setattr(version, "__version__", "2027.01.01")  # updated, as a browser is
+    site.run("https://youtu.be/aaaaaaaaaa4", "--yes", "--json")
+    assert site.seen[-1][1] == "Chrome/159" and site.guest(-1) == "guest1"
+    for damaged in (b"\xff\xfe\x00", b"[{", b"no cookies\n"):
+        (world.home / "cache/guest.txt").write_bytes(damaged)
+        (world.home / "cache/browser.json").write_bytes(damaged)
+        store.Store(world.home).note_manners(last=0)
+        assert site.run("https://youtu.be/aaaaaaaaaa5", "--yes", "--json", "--lang", damaged.hex()[:2]).code == 0
+
+
+def test_a_guest_who_is_refused_twice_in_a_row_is_given_up(site):
+    """After the first refusal it waits and comes back as the same one. Only when that does not help, as somebody new."""
+    def trouble(what, video):
+        return {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you’re not a bot"} if video == THIRD and site.guest(-1) == "guest1" else None
+    site.trouble = trouble
+    done = site.run(LINKS, "--yes", "--json")
+    assert done.code == 0 and saved(done) == list("123456") and len(done.event("wait")) == 2 and site.guests == 2
+
+
+REAL_ASK = check.ask
+
+
+@pytest.mark.parametrize("status, state, kind", [(None, "works", ""), (404, "broken", "not_there"), (401, "unsure", "restricted"), (429, "unsure", "not_checked"), (0, "unsure", "not_checked")])
+def test_links_are_checked_through_ytdlp_too(site, tmp_path, status, state, kind):
+    def trouble(what, video):
+        if status is not None:
+            raise no(status) if status else TransportError("[Errno 11001] getaddrinfo failed")
+    site.trouble = trouble
+    told = REAL_ASK("https://www.youtube.com/watch?v=aaaaaaaaaa1", youtube.YouTube(tmp_path).get)
+    assert (told["state"], told["kind"]) == (state, kind) and isinstance(net.Answer(404), OSError)
