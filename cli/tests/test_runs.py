@@ -988,3 +988,24 @@ def test_status_says_that_it_waits_for_the_internet(world, monkeypatch):
     monkeypatch.setattr(engine, "online", lambda: next(answers, True))
     world.youtube.offline = 1
     assert world.run("https://youtu.be/vid00000001", *NOW).code == 0 and "waiting: no_internet" in seen
+
+
+def test_a_line_that_can_never_be_done_is_given_up(world):
+    (world.out / "file").write_text("")
+    files = waiting_line(world, "vid00000002", out=str(world.out / "file"))
+    codes = [world.run(f"https://youtu.be/vid0000000{n}", *NOW).code for n in (3, 4, 5, 6)]
+    assert codes == [5, 5, 5, 0] and not files.line() and "vid00000002" not in world.fetched()
+
+
+def test_the_other_one_ends_while_it_is_asked(world, monkeypatch):
+    """It was busy a moment ago, and is not any more."""
+    enter, first = cli._Alone.__enter__, []
+
+    def busy_once(self):
+        if not first:
+            first.append(1)
+            raise cli.Problem(5, "busy", "busy")
+        return enter(self)
+    monkeypatch.setattr(cli._Alone, "__enter__", busy_once)
+    done = world.run("https://youtu.be/vid00000001", *NOW)
+    assert done.code == 0 and world.fetched() == ["vid00000001"] and done.event("end") and not done.event("joined")

@@ -285,8 +285,8 @@ def test_saving() -> None:
         number = next(r for r in yt2md("status", "--json").event("run") if r["title"] == "Neural networks")
         done = save("resume", number["run"], "--limit", "2").is_code(0)
         files = sorted((FILES / "Courses/Neural networks").glob("*"))
-        note(f"after it was killed at the second video, resume got {len(done.event('video'))} more in {done.seconds:.0f} s, also the one that had joined")
-        assert MATHS in [v["id"] for v in done.event("video")] and not list((HOME / "runs").glob("*.job"))
+        note(f"after it was killed at the second video, resume got {len(done.event('video'))} more in {done.seconds:.0f} s, with the one that had joined")
+        assert MATHS in [f["video"] for f in yt2md("files", "--json").event("file")] and not list((HOME / "runs").glob("*.job")), "the link that had joined was forgotten"
         for file in files:
             note(describe(file))
         assert 4 <= len(files) <= 6 and all(f.suffix == ".md" for f in files), [f.name for f in files]  # a video or two may finish while the 25 commands run
@@ -948,7 +948,7 @@ def report() -> None:
 def test() -> None:
     FILES.mkdir(exist_ok=True)
     only = os.environ.get("YT2MD_TEST_ONLY", "all")
-    parts = {"all": (test_basics, test_saving, test_links, test_files, test_surfsense), "youtube": (test_basics, test_saving), "surfsense": (test_basics, test_files, test_surfsense),
+    parts = {"all": (test_basics, test_links, test_saving, test_files, test_surfsense), "youtube": (test_basics, test_saving), "surfsense": (test_basics, test_files, test_surfsense),
              "visit": (test_basics, test_visit)}
     for part in parts[only]:
         part()

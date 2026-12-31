@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import functools
+import json
 import logging
 import os
 import re
@@ -63,6 +64,7 @@ Every command takes --json, and then answers with one JSON object per line.
 
 WORST = [0, 3, 6, 2, 5, 1, 4, 130]  # exit codes, from the least to the most important
 ENOUGH = (1, 4, 5, 130)  # after these, the next link would fare no better
+TRIES = 3  # for links in line that end with a problem of this computer
 PASSED_ON = ("out", "folder", "surfsense", "workspace", "wait", "again", "lang", "limit", "all", "video", "playlist", "retry_skipped", "dry_run")  # with links that join
 
 
@@ -165,7 +167,8 @@ class App(Commands):
             try:
                 code = self.in_turn(lambda: self.do_links(wanted))
             except Problem as problem:
-                if problem.kind != "busy" or a.dry_run or not (self.store.now() or {}).get("joins"):
+                now = self.store.now()  # None when it has ended meanwhile: then `join` does it itself
+                if problem.kind != "busy" or a.dry_run or (now and not now.get("joins")):
                     raise
                 code = self.join(wanted)
             return max(code, 3 if flagged else 0, key=WORST.index)
@@ -234,7 +237,8 @@ class App(Commands):
         return 0
 
     def do_job(self, file: Path, job: dict) -> int:
-        """What `join` has written down. It stays in the line when it could not be done now."""
+        """What `join` has written down. It stays in the line when it could not be done now, but not for ever: its folder
+        may be on a disk that never comes back."""
         mine, asks = self.args, self.ui.interactive
         try:
             self.args = argparse.Namespace(**{**vars(mine), **{k: v for k, v in job["options"].items() if k in PASSED_ON}})
@@ -248,8 +252,15 @@ class App(Commands):
             raise
         finally:
             self.args, self.ui.interactive = mine, asks
-        if code not in ENOUGH:
+        if code in (4, 130):  # refused, or stopped by a person
+            return code
+        job["tried"] = job.get("tried", 0) + 1
+        if code not in ENOUGH or job["tried"] >= TRIES:
             file.unlink(missing_ok=True)
+            if code in ENOUGH:
+                self.ui.warn("This was tried several times and is given up: " + " ".join(check.address(links.Link(*link)) for link in job["links"]))
+        else:
+            store.write_file(file, json.dumps(job, ensure_ascii=False))
         return code
 
     def new_file(self, name: str) -> TextIO:
