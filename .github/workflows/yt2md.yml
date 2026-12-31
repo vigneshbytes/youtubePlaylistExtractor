@@ -143,6 +143,53 @@ jobs:
             code=$?
             if [ "${{ matrix.works }}" = no ]; then test $code != 0; else ~/.local/share/yt2md/bin/yt2md doctor; fi'
 
+  # What people really paste: the public lines, from the website, which gets its files from main.
+  website:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      YT2MD_SOURCE: ""
+      SITE: https://vigneshbytes.github.io/youtubePlaylistExtractor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The website has these files
+        shell: bash
+        run: |
+          for f in install.ps1 install.sh AGENTS.md; do
+            for i in $(seq 60); do if git show "HEAD:$f" | cmp -s - <(curl -s "$SITE/$f"); then echo "$f is there"; continue 2; fi; sleep 10; done
+            echo "$f is not on the website"; exit 1
+          done
+      - name: The line of AGENTS.md
+        shell: bash
+        run: |
+          set -eu
+          case "$RUNNER_OS" in
+            Windows) line=$(curl -s "$SITE/AGENTS.md" | grep '^powershell -ExecutionPolicy'); yt2md="$LOCALAPPDATA/yt2md/bin/yt2md.exe" ;;
+            *) line=$(curl -s "$SITE/AGENTS.md" | grep '^curl .*install.sh'); yt2md=~/.local/share/yt2md/bin/yt2md ;;
+          esac
+          echo "$line"
+          env -u YT2MD_NO_START -u YT2MD_SOURCE bash -c "$line" </dev/null
+          "$yt2md" doctor --json | grep '"ok": true'
+      - name: The line of the README
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -c "irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"
+      - name: It is the version of main, and updates from there
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $yt2md = "$env:LOCALAPPDATA\yt2md\bin\yt2md.exe"
+          $wanted = (Select-String -Path cli\pyproject.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          if ((& $yt2md --version) -ne "yt2md $wanted") { throw "not version $wanted" }
+          if ((Get-Content "$env:LOCALAPPDATA\yt2md\source") -notlike '*refs/heads/main.zip*') { throw 'it would update from somewhere else' }
+          & $yt2md update; if ($LASTEXITCODE) { throw 'update' }
+          & $yt2md uninstall --yes; if ($LASTEXITCODE) { throw 'uninstall' }
+
   # Real YouTube often refuses GitHub's machines, so this informs and never fails a change.
   real-youtube:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[real youtube]')
