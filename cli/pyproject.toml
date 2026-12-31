@@ -1,0 +1,28 @@
+[project]
+name = "yt2md"
+version = "0.4.1"
+description = "Save a YouTube playlist as clean Markdown files, ready for SurfSense and other AI apps"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+  "yt-dlp[default]>=2026.12.12",
+  "youtube-transcript-api>=1.2.6,<2",
+  "rich>=14,<16",
+]
+
+[project.scripts]
+yt2md = "yt2md.cli:entry"
+
+[dependency-groups]
+dev = ["pytest>=8", "pywinpty>=3; sys_platform == 'win32'"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/yt2md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

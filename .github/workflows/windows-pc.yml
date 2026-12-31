@@ -1,0 +1,132 @@
+name: Windows, as a person uses it
+on:
+  push:
+    paths: ["cli/src/**", "cli/tests/windows/**", "cli/tests/terminal.py", "install.ps1", ".github/workflows/windows-pc.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-pc-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  journey:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The branch must be pushed: run.ps1 downloads it, as it does on a private computer.
+      - name: Forbid scripts, as Windows does on a new private computer
+        shell: cmd
+        run: powershell -Command "Set-ExecutionPolicy Restricted -Scope CurrentUser -Force -ErrorAction SilentlyContinue; Get-ExecutionPolicy -List"
+      - name: Everything run.ps1 does on a private computer
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -File cli\tests\windows\run.ps1 -Version ${{ github.sha }}
+  tests-on-windows-11:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: pipx install uv==0.14.0
+      # yt2md installs the Intel build of Python there, as on every Windows
+      - run: uv run --python cpython-3.13-windows-x86_64-none pytest -q
+  # The test for a private computer: an old version is there, SurfSense is played by a stand-in, YouTube is real.
+  full-test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      YT2MD_TEST_PATIENCE: "0"
+      YT2MD_NO_START: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: An earlier version with some progress
+        shell: powershell
+        run: |
+          $env:YT2MD_SOURCE = 'https://github.com/${{ github.repository }}/archive/2fec03cb649bd836e9b75b5847ab4a996ddd418d.zip#subdirectory=cli'
+          irm https://raw.githubusercontent.com/${{ github.repository }}/2fec03cb649bd836e9b75b5847ab4a996ddd418d/install.ps1 | iex
+          New-Item -ItemType Directory "$env:LOCALAPPDATA\yt2md\runs" -Force | Out-Null
+          Set-Content "$env:LOCALAPPDATA\yt2md\runs\playlist-PLx.json" '{"some": "progress"}'
+      - name: SurfSense's stand-in
+        shell: powershell
+        # With a window of its own, or it would end with this step.
+        run: |
+          $env:RUNNER_TRACKING_ID = ''
+          Start-Process python -ArgumentList 'cli/tests/desk.py', "$env:USERPROFILE\.surfsense" -WindowStyle Hidden
+          Start-Sleep 5
+          Get-Content "$env:USERPROFILE\.surfsense\api-url"
+      - name: Things of somebody else, which must all survive
+        shell: powershell
+        run: |
+          foreach ($f in 'deno', 'yt2md-notes', 'my-python') { New-Item -ItemType Directory "$env:LOCALAPPDATA\$f" | Out-Null; Set-Content "$env:LOCALAPPDATA\$f\keep.txt" 'mine' }
+          Set-Content "$env:LOCALAPPDATA\yt-dlp.exe" 'mine'
+          Set-Content "$env:USERPROFILE\yt2md-test-report.md" 'the report of last time'
+          $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+          $path = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          $key.SetValue('Path', "%USERPROFILE%\my tools\;;C:\yt2md-things\bin;$path", 'ExpandString')
+          python -m pip list | Out-File "$env:RUNNER_TEMP\packages.txt"
+          python -c "import sys; print(sys.version, sys.executable)" | Out-File "$env:RUNNER_TEMP\python.txt"
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 look
+        shell: cmd
+      - name: When it must stop, nothing is lost
+        shell: powershell
+        run: |
+          function Run($part) { powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 $part -Version ${{ github.sha }} | Out-Host; $script:code = $LASTEXITCODE }
+          function Same($when) {
+            foreach ($f in 'bin\yt2md.exe', 'runs\playlist-PLx.json', 'yt2md-home') { if (-not (Test-Path "$env:LOCALAPPDATA\yt2md\$f")) { throw "$when, $f was lost" } }
+            if (Test-Path "$env:USERPROFILE\yt2md-test") { throw "$when, the folder of the test was left" }
+            if (Get-ChildItem $env:USERPROFILE -Filter 'yt2md-old-data*') { throw "$when, something was copied" }
+            Write-Host "GOOD: $when, the earlier version and its progress are as before"
+          }
+          $open = Start-Process "$env:LOCALAPPDATA\yt2md\tools\yt2md\Scripts\python.exe" -ArgumentList '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
+          Start-Sleep 2
+          Run prepare; if ($code -eq 0) { throw 'it did not stop for an open yt2md' }
+          Run finish; Same 'with an open yt2md'
+          taskkill /F /T /PID $open.Id
+          Set-Content "$env:LOCALAPPDATA\yt2md\my notes.txt" 'mine'
+          Run prepare; if ($code -eq 0) { throw 'it did not stop for a file of somebody else' }
+          Run finish; Same 'with a file of somebody else'
+          if ((Get-Content "$env:LOCALAPPDATA\yt2md\my notes.txt") -ne 'mine') { throw 'the file was lost' }
+          Remove-Item "$env:LOCALAPPDATA\yt2md\my notes.txt"
+          exit 0
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 prepare -Version ${{ github.sha }}
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 test
+        shell: cmd
+      - run: |
+          $env:YT2MD_TEST_SIGNAL = "$env:USERPROFILE\.surfsense\close"
+          Set-Content "$env:USERPROFILE\yt2md-test\agent-notes.md" "- Tried something: fine"
+          powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 closed
+        shell: powershell
+      - name: A forgotten yt2md, and a link out of the folder
+        shell: powershell
+        run: |
+          $env:RUNNER_TRACKING_ID = ''
+          Start-Process "$env:LOCALAPPDATA\yt2md\tools\yt2md\Scripts\python.exe" -ArgumentList '-c', '"import time; time.sleep(900)"' -WindowStyle Hidden
+          New-Item -ItemType Junction "$env:USERPROFILE\yt2md-test\files\link" -Target "$env:LOCALAPPDATA\my-python" | Out-Null
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File cli/tests/windows/full.ps1 finish
+        shell: cmd
+      - name: Nothing of somebody else was touched
+        shell: powershell
+        run: |
+          foreach ($f in 'deno\keep.txt', 'yt2md-notes\keep.txt', 'my-python\keep.txt', 'yt-dlp.exe') { if ((Get-Content "$env:LOCALAPPDATA\$f") -ne 'mine') { throw "$f was lost" } }
+          $path = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          if (-not $path.StartsWith('%USERPROFILE%\my tools\;;C:\yt2md-things\bin;')) { throw "PATH was changed: $path" }
+          if (Compare-Object (Get-Content "$env:RUNNER_TEMP\packages.txt") (python -m pip list)) { throw 'the packages of Python were changed' }
+          if ((Get-Content "$env:RUNNER_TEMP\python.txt") -ne (python -c "import sys; print(sys.version, sys.executable)")) { throw 'Python was changed' }
+          if (Test-Path "$env:LOCALAPPDATA\yt2md") { throw 'yt2md was left' }
+          if ((Get-Content "$env:USERPROFILE\yt2md-test-report.md") -ne 'the report of last time') { throw 'the report of last time was lost' }
+          $kept = Get-ChildItem $env:USERPROFILE -Filter 'yt2md-old-data*'
+          if (@($kept).Count -ne 1 -or -not (Test-Path "$($kept.FullName)\runs\playlist-PLx.json")) { throw 'the old progress was lost' }
+          Write-Host 'GOOD: Python, its packages, PATH, and the other files are as before, and the old progress was kept'
+      - name: The report, and what is left
+        if: always()
+        shell: powershell
+        run: |
+          Get-ChildItem $env:USERPROFILE -Filter 'yt2md-test-report-*.md' | Get-Content -Encoding UTF8
+          Get-ChildItem $env:USERPROFILE -Filter 'yt2md*' | ForEach-Object { "LEFT: $($_.Name)" }
+          "TOOL LEFT: $(Test-Path "$env:LOCALAPPDATA\yt2md")"

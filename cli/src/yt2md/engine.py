@@ -1,0 +1,445 @@
+"""Works through the videos one at a time, and always leaves saved progress behind."""
+
+import logging
+import random
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import deque
+from pathlib import Path
+
+from yt2md import paths, render, store, text
+from yt2md.youtube import Blocked, NetworkProblem, Unavailable
+
+log = logging.getLogger("yt2md")
+
+# Exit codes, as the README lists them.
+OK, BROKEN, BAD_INPUT, INCOMPLETE, BLOCKED, COMPUTER, STOPPED = 0, 1, 2, 3, 4, 5, 130
+
+SECONDS_PER_VIDEO = 25  # until there are real ones to go by
+# yt-dlp repeats failed requests itself, but gives up at once when YouTube asks for proof of not being
+# a robot. So this part is ours: wait longer each time, and go on slower for the rest of the run.
+REFUSED_WAITS = (600, 1800, 3600)  # each time YouTube refuses again before one more video was saved
+REST = 3600  # after giving up, no request for this long
+# All of this also holds for the next run. An assistant that saves ten links one by one starts ten runs, and to
+# YouTube they are one visitor.
+SLOWER, SLOWEST = 2, 8  # the pause between videos, times this after every refusal, up to that
+SLOW_FOR = 6 * 3600  # so long after a refusal, a new run begins with the slower pauses
+OFFLINE_CHECK, OFFLINE_LIMIT = 15, 1800
+SAME_FAILURES = 5
+HOLD = 5  # files wait for this many videos, so repeated description text is recognised
+
+
+class Interrupted(Exception):
+    """Ctrl+C a second time, or while nothing was being fetched."""
+
+
+class StorageProblem(Exception):
+    """The files cannot be written. The message says why."""
+
+
+class Stop:
+    """Ctrl+C once finishes the current video, twice stops at once."""
+
+    def __init__(self) -> None:
+        self.pressed = 0
+
+    def __call__(self, *_) -> None:
+        self.pressed += 1
+
+
+def online() -> bool:
+    try:
+        urllib.request.urlopen("https://www.youtube.com/generate_204", timeout=10).close()
+    except urllib.error.HTTPError:
+        return True  # an answer is an answer
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+class Engine:
+    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, lang: str | None = None) -> None:
+        self.store, self.youtube, self.ui, self.stop = files, youtube, ui, stop
+        self.lang = lang
+        before = files.manners()
+        self.slower = min(SLOWEST, max(1, before.get("slower", 1))) if 0 <= time.time() - before.get("refused", 0) < SLOW_FOR else 1
+        self.run: dict | None = None
+        self.pace: Pace | None = None
+        self.told = False
+        self.last_problem = ""
+
+    # --- waiting, with the screen alive and Ctrl+C heard ---
+
+    def rest(self) -> None:
+        """Knocking again and again is what would make YouTube refuse for longer."""
+        left = self.store.manners().get("until", 0) - time.time()
+        if 0 < left <= max(REST, *REFUSED_WAITS):  # more than that, and the computer's clock was changed
+            self.ui.say(f"YouTube refused a short while ago. Resting {max(1, round(left / 60))} min before asking anything. Ctrl+C stops.")
+            self.pause(left, "youtube_refusing")
+
+    def refused(self, wait: float) -> None:
+        """Written down before the wait, so stopping yt2md and starting it again does not make it knock sooner."""
+        self.slower = min(self.slower * SLOWER, SLOWEST)
+        self.store.note_manners(refused=time.time(), until=time.time() + wait, slower=self.slower)
+
+    def keep_distance(self, video: dict) -> None:
+        """The pause from one video to the next also counts from one run to the next."""
+        gap = random.uniform(*self.youtube.pause()) * self.slower
+        left = self.store.manners().get("last", 0) + gap - time.time()
+        if 0 < left <= gap:
+            self.doing(video, "short pause, so YouTube stays friendly")
+            self.pause(left)
+
+    def call(self, work, *args):
+        """Runs `work` beside the screen, so the clock moves and Ctrl+C is heard."""
+        box: dict = {}
+
+        def run() -> None:
+            try:
+                box["value"] = work(*args)
+            except BaseException as error:
+                box["error"] = error
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        while thread.is_alive():
+            thread.join(0.1)
+            self.heard()
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+
+    def heard(self) -> None:
+        self.ui.tick()
+        if self.stop.pressed >= 2:
+            raise Interrupted
+        if self.stop.pressed and not self.told:
+            self.told = True
+            self.ui.say("Finishing this video first. Press Ctrl+C again to stop at once.")
+
+    def pause(self, seconds: float, reason: str | None = None) -> None:
+        end = time.monotonic() + seconds
+        if reason:
+            self.ui.waiting(reason, seconds)
+            self.live(doing=f"waiting: {reason}", until=round(time.time() + seconds))
+        while (left := end - time.monotonic()) > 0:
+            if self.stop.pressed:
+                raise Interrupted
+            if reason:
+                self.ui.countdown(left)
+            self.ui.tick()
+            time.sleep(min(0.1, left))
+
+    def patiently(self, work, *args):
+        """Outside the video loop: one long wait when refused, a longer one when offline."""
+        while True:
+            try:
+                return self.call(work, *args)
+            except NetworkProblem:
+                if self.call(online):
+                    raise
+                self.wait_for_internet()
+
+    def wait_for_internet(self) -> None:
+        """Returns when it is back. Raises NetworkProblem after half an hour."""
+        self.ui.waiting("no_internet", OFFLINE_LIMIT)
+        end = time.monotonic() + OFFLINE_LIMIT
+        while time.monotonic() < end:
+            self.pause(OFFLINE_CHECK)
+            if self.call(online):
+                self.ui.say("The internet is back.")
+                return
+        raise NetworkProblem("offline")
+
+    def doing(self, video: dict, what: str) -> None:
+        self.ui.now(video, what)
+        self.live(doing=what, video=video["id"], number=video["position"], title=video.get("title"))
+
+    def live(self, **what) -> None:
+        """For `yt2md status` in another window."""
+        pace = self.pace
+        self.store.live({**what, "run": self.run and self.run["run"], **({"done": pace.finished, "to_do": pace.total, "seconds_left": round(pace.left)} if pace else {})})
+
+    # --- one video ---
+
+    def fetch(self, video: dict) -> dict:
+        saved = self.store.load_raw(video["id"])
+        if saved and saved.get("lang") == self.lang:
+            return saved
+        self.doing(video, "reading details")
+        raw = self.call(self.youtube.details, video["id"])
+        video["title"] = raw["title"] or video.get("title")
+        track, hidden = raw.pop("track"), raw.pop("captions_hidden", False)
+        self.doing(video, "reading captions")
+        captions = None
+        if track:
+            try:
+                captions = self.call(self.youtube.captions, track)
+            except (NetworkProblem, Unavailable) as error:
+                log.info("captions of %s: %s", video["id"], error)
+        if not captions:
+            if not track and not hidden:
+                raise Unavailable("no_captions")  # there are none, so nobody else is asked for them
+            self.doing(video, "trying the backup tool")
+            try:
+                captions = self.call(self.youtube.backup, video["id"], raw["title"])
+            except Unavailable:
+                raise
+            except Exception as error:
+                log.info("backup for %s: %s", video["id"], error)
+                raise NetworkProblem("captions could not be read") from error
+        raw.update(captions=captions, lang=self.lang, fetched=time.strftime("%Y-%m-%d"))
+        self.store.save_raw(raw)
+        return raw
+
+    # --- the files ---
+
+    def write_ready(self, run: dict, shared: text.SharedLines, *, everything: bool) -> None:
+        ready = [v for v in run["videos"].values() if v["status"] == store.FETCHED]
+        for video in ready:
+            # Here, not while fetching: the folder may be out of reach, and this is where a person is asked.
+            if not video.get("file"):
+                video["file"] = file_name(run, video)
+        have = sum(v["status"] in (store.FETCHED, store.SAVED) for v in run["videos"].values())
+        if not ready or (not everything and have < HOLD):
+            return
+        keys = shared.update()
+        run["shared"] = shared.lines
+        for video in sorted(ready, key=lambda v: v["position"]):
+            raw = self.store.load_raw(video["id"])
+            if raw:
+                write_video(run, video, raw, keys)
+            else:
+                video["status"] = store.WAITING
+            self.store.save(run)
+
+    def settle(self, run: dict, shared: text.SharedLines, *, everything: bool) -> bool:
+        """Writes what is waiting. When the folder is the problem, asks what to do."""
+        while True:
+            try:
+                self.write_ready(run, shared, everything=everything)
+                return True
+            except StorageProblem as error:
+                self.last_problem = str(error)
+                self.ui.warn(str(error))
+                answer = self.ui.ask("Fix it and press Enter, type another folder, or Q to stop: ",
+                                     "" if self.ui.interactive else "q", quits=False).strip()
+                if answer.lower() == "q":
+                    return False
+                if answer:
+                    move(run, Path(answer.strip("\"'")).expanduser().absolute())
+                    self.store.save(run)
+
+    # --- the run ---
+
+    def work(self, run: dict, queue: list[dict]) -> int:
+        """Fetches the queue. Returns an exit code; progress is saved whatever happens."""
+        shared = text.SharedLines(run.get("shared") or [])
+        for video in run["videos"].values():
+            if video["status"] in (store.SAVED, store.FETCHED) and (raw := self.store.load_raw(video["id"])):
+                shared.add(describe(raw))
+        run["finished"] = False
+        self.store.save(run)
+
+        pace = self.pace = Pace(len(queue))
+        self.run = run
+        code, missing, stuck, failures, refused, asked = OK, 0, False, deque(maxlen=SAME_FAILURES), 0, False
+        self.ui.begin(run, len(queue), pace)
+        try:
+            self.rest()
+            i = 0
+            while i < len(queue):
+                if self.stop.pressed:
+                    raise Interrupted
+                video = queue[i]
+                saved = self.store.load_raw(video["id"])
+                fetched_before = saved is not None and saved.get("lang") == self.lang
+                if not fetched_before and not asked:
+                    asked = True
+                    self.keep_distance(video)
+                pace.start()
+                result, reason = store.FAILED, None
+                try:
+                    try:
+                        raw = self.fetch(video)
+                    finally:
+                        if not fetched_before:
+                            self.store.note_manners(last=time.time())
+                    result = store.FETCHED
+                    refused = 0
+                except Blocked as error:
+                    log.info("refused at %s: %s", video["id"], error)
+                    if refused == len(REFUSED_WAITS):
+                        self.refused(REST)
+                        code = BLOCKED
+                        break
+                    if not self.settle(run, shared, everything=True):  # what is done is safe before a long wait
+                        code, stuck = COMPUTER, True
+                        break
+                    # YouTube itself speaks of an hour when there were too many requests.
+                    refused = len(REFUSED_WAITS) if "up to an hour" in str(error) else refused + 1
+                    self.refused(REFUSED_WAITS[refused - 1])
+                    self.youtube.renew()
+                    self.pause(REFUSED_WAITS[refused - 1], "youtube_refusing")
+                    self.ui.say("Going on, more slowly from now on.")
+                    if refused > 1:
+                        queue.append(queue.pop(i))  # perhaps it is only this video
+                    continue
+                except Unavailable as error:
+                    reason = error.reason
+                    result = {"no_captions": store.LISTED, "live": store.LATER, "not_released": store.LATER,
+                              "unknown": store.FAILED}.get(reason, store.SKIPPED)
+                    self.last_problem = str(error)
+                except NetworkProblem as error:
+                    if not self.call(online):
+                        self.wait_for_internet()
+                        continue
+                    reason, self.last_problem = "network", str(error)
+                except OSError as error:
+                    raise StorageProblem(f"yt2md's own folder cannot be written: {error.strerror or error}") from error
+
+                video.update(status=result, reason=reason, tried=time.time())
+                if result == store.FETCHED:
+                    video.update(title=raw["title"] or video.get("title"), reason=None, captions=raw["captions"]["kind"],
+                                 language=raw["captions"]["language"], source=raw["captions"]["source"])
+                    shared.add(describe(raw))
+                else:
+                    missing += 1
+                self.store.save(run)
+                pace.done()
+                i += 1
+                if not self.settle(run, shared, everything=False):
+                    code, stuck = COMPUTER, True
+                    break
+                self.ui.video(video)
+
+                failures.append(signature(self.last_problem) if result == store.FAILED and reason == "unknown" else None)
+                if len(failures) == SAME_FAILURES and None not in failures and len(set(failures)) == 1:
+                    code = BROKEN
+                    break
+                if i < len(queue) and not fetched_before:
+                    self.doing(queue[i], "short pause, so YouTube stays friendly")
+                    self.pause(random.uniform(*self.youtube.pause()) * self.slower)
+                    pace.paused()
+        except Interrupted:
+            code = STOPPED
+        except NetworkProblem:
+            code, self.last_problem = COMPUTER, "There is no internet connection."
+        except StorageProblem as error:
+            code, self.last_problem = COMPUTER, str(error)
+        finally:
+            if not stuck and not self.settle(run, shared, everything=True):
+                code = COMPUTER
+            self.store.live(None)
+            run["finished"] = code in (OK, INCOMPLETE) and not store.counts(run)["left"]
+            self.store.save(run)
+        if code == OK and missing:
+            code = INCOMPLETE
+        return code
+
+
+class Pace:
+    """Expected time left, from the last ten videos. A sleeping computer does not count."""
+
+    def __init__(self, total: int) -> None:
+        self.total, self.finished = total, 0
+        self.recent: deque[float] = deque(maxlen=10)
+        self._begun, self._working = 0.0, False
+        self._last = time.time()
+        self.elapsed = 0.0
+
+    def tick(self) -> None:
+        now = time.time()
+        passed = now - self._last
+        self._last = now
+        if 0 < passed < 30:
+            self.elapsed += passed
+
+    def start(self) -> None:
+        self.tick()
+        self._begun, self._working = self.elapsed, True
+
+    def done(self) -> None:
+        self.tick()
+        self.finished += 1
+        self._working = False
+        self.recent.append(self.elapsed - self._begun)
+
+    def paused(self) -> None:
+        self.tick()
+        self.recent[-1] = self.elapsed - self._begun
+
+    @property
+    def left(self) -> float:
+        each = sum(self.recent) / len(self.recent) if self.recent else SECONDS_PER_VIDEO
+        if len(self.recent) < 3:
+            each = (each * len(self.recent) + SECONDS_PER_VIDEO * (3 - len(self.recent))) / 3
+        current = self.elapsed - self._begun if self._working else 0
+        return max(0.0, each * (self.total - self.finished) - min(current, each))
+
+
+def signature(problem: str) -> str:
+    """An error without the parts that differ from video to video."""
+    return re.sub(r"ERROR: |\[[\w:]+\] |[\w-]{11}: ", "", problem)[:60]
+
+
+def describe(raw: dict) -> list[str]:
+    return text.description_lines(raw.get("description"), [c["title"] for c in render.usable_chapters(raw.get("chapters"))])
+
+
+def file_name(run: dict, video: dict) -> str:
+    """The video's title. Decided once: a file keeps its first name."""
+    folder = Path(run["folder"])
+    taken = {(v.get("file") or "").lower() for v in run["videos"].values()}
+    try:
+        name = paths.video_name(video.get("title") or video["id"], folder)
+        stem, extra = name.removesuffix(".md"), 2
+        while name.lower() in taken or (folder / name).exists():
+            name, extra = f"{stem} ({extra}).md", extra + 1
+    except ValueError as error:
+        raise StorageProblem(str(error)) from error
+    except OSError as error:
+        raise unwritable(folder, error) from error
+    return name
+
+
+def unwritable(folder: Path, error: OSError) -> StorageProblem:
+    full = error.errno == 28 or getattr(error, "winerror", None) == 112
+    return StorageProblem("The disk is full. Free some space first." if full else
+                          f"Cannot write to {paths.short(folder)}: {error.strerror or error}.")
+
+
+def write_video(run: dict, video: dict, raw: dict, shared: set[str]) -> None:
+    # Text that most descriptions repeat is kept once, in the first file.
+    first = run.setdefault("shared_in", video["id"]) == video["id"]
+    content = render.video_file(raw, shared=frozenset() if first else shared)
+    folder = Path(run["folder"])
+    try:
+        file = folder / video["file"]
+        file.parent.mkdir(parents=True, exist_ok=True)
+        store.write_file(file, content)
+    except OSError as error:
+        raise unwritable(folder, error) from error
+    video.update(status=store.SAVED, hash=store.fingerprint(content))
+
+
+def set_aside(run: dict, video: dict) -> None:
+    """A file that stays where it is while its video gets another one. It is still known, by its full path."""
+    if video["status"] == store.SAVED and video.get("file"):
+        video.setdefault("earlier", []).append({"file": str(Path(run["folder"]) / video["file"]), "language": video.get("language")})
+
+
+def move(run: dict, folder: Path) -> None:
+    """To another folder: files are written there from saved data, the old ones stay."""
+    if str(folder) != run["folder"]:
+        for video in run["videos"].values():
+            set_aside(run, video)
+    run["folder"] = str(folder)
+    for video in run["videos"].values():
+        if video["status"] == store.SAVED:
+            video["status"] = store.FETCHED
+            if Path(video["file"]).is_absolute():
+                video["file"] = Path(video["file"]).name

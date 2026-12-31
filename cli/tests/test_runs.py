@@ -1,0 +1,687 @@
+import json
+import re
+import time
+from pathlib import Path
+
+import pytest
+from conftest import LINK, PL
+
+from yt2md import cli, engine, store, system
+from yt2md.youtube import Blocked, NetworkProblem
+
+NOW = ("--yes", "--json")
+
+
+def test_a_playlist_becomes_a_folder(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
+    done = world.run(LINK, *NOW)
+    assert done.code == 0, done.err
+    assert world.files() == [f"Lecture {n}.md" for n in range(1, 8)]
+    first = world.read("Lecture 1.md")
+    assert first.startswith("# Lecture 1\n\nA YouTube video by Open College.\n\nSource: https://www.youtube.com/watch?v=vid00000001\n\nThis is sentence 1 of lecture 1, and it")
+    assert "What lecture 1 is about." in first and "Join our degree" in first  # text every description repeats is kept once
+    second = world.read("Lecture 2.md")
+    assert "What lecture 2 is about." in second and "Join our degree" not in second
+    assert not any(word in world.read(name) for name in world.files() for word in ("Maths: part 1", "playlist", "omment"))
+    start, end = done.event("start")[0], done.event("end")[0]
+    assert (start["total"], start["to_do"], end["code"], end["saved"], end["left"]) == (7, 7, 0, 7, 0)
+    video = done.event("video")[0]
+    assert (video["result"], video["captions"], video["source"], video["file"]) == ("saved", "person", "yt-dlp", "Lecture 1.md")
+
+
+def test_no_timestamps_reach_the_files(world):
+    world.playlist("Lecture CHAPTERS 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    for name in world.files():
+        assert not re.search(r"\d:\d\d", world.read(name)), name
+    assert "\n## Second part\n" in world.read("Lecture CHAPTERS 1.md")
+
+
+def test_every_way_a_video_can_be_missing(world):
+    world.playlist("Lecture 1", "PRIVATE 2", "MEMBERS 3", "DELETED 4", "LIVE 5", "SILENT 6", "FLAKY 7", "BACKUP 8", "HIDDEN 9", "AUTO 10", "NOCAPS 11", hidden=2)
+    done = world.run(LINK, *NOW)
+    assert done.code == 3
+    results = {v["number"]: (v["result"], v.get("reason") or v.get("source")) for v in done.event("video")}
+    assert results == {1: ("saved", "yt-dlp"), 3: ("skipped", "members_only"), 4: ("skipped", "deleted"), 5: ("later", "live"),
+                       6: ("listed", "no_captions"), 7: ("failed", "network"), 8: ("saved", "youtube-transcript-api"),
+                       9: ("failed", "network"), 10: ("saved", "yt-dlp"), 11: ("failed", "network")}
+    end = done.event("end")[0]
+    assert {k: end[k] for k in ("saved", "skipped", "listed", "later", "failed", "left", "total")} == \
+        {"saved": 3, "skipped": 3, "listed": 1, "later": 1, "failed": 3, "left": 0, "total": 11}
+    assert [(m["number"], m["reason"]) for m in end["missing"]][:3] == [(2, "private"), (3, "members_only"), (4, "deleted")]
+    assert "vid00000002" not in world.fetched()  # known to be private, so not asked for
+    status = world.run("status").out
+    assert "not saved: 002  Untitled video  (skipped: private)" in status and "SILENT 6  (skipped: has no captions)" in status
+    assert not [c for c in world.youtube.calls if c == ("backup", "vid00000006")]  # there are none, so nobody else is asked
+    assert "written by a person" in world.read("BACKUP 8.md") and "automatic" in world.read("AUTO 10.md")
+    assert "counts 13, but lists 11" in done.err
+
+
+def test_only_what_makes_sense_is_tried_again(world):
+    world.playlist("Lecture 1", "MEMBERS 2", "LIVE 3", "SILENT 4", "FLAKY 5")
+    world.run(LINK, *NOW)
+    world.youtube.calls.clear()
+    world.run(LINK, *NOW)
+    assert world.fetched() == ["vid00000003", "vid00000005"]
+    world.youtube.calls.clear()
+    world.run(LINK, *NOW, "--retry-skipped")
+    assert world.fetched() == ["vid00000002", "vid00000003", "vid00000004", "vid00000005"]
+
+
+def test_a_grown_playlist_adds_files_and_changes_none(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 7)])
+    world.run(LINK, *NOW)
+    before = {n: world.read(n) for n in world.files()}
+    world.youtube.calls.clear()
+    world.playlist("Lecture 9", *[f"Lecture {n}" for n in range(1, 6)], "Lecture 7")  # one added in front, 6 removed
+    done = world.run(LINK, *NOW)
+    assert done.code == 0 and world.fetched() == ["vid00000009", "vid00000007"]
+    after = {n: world.read(n) for n in world.files()}
+    assert {n: after[n] for n in before} == before
+    assert {"Lecture 9.md", "Lecture 7.md"} <= set(after)
+
+
+def test_nothing_new(world):
+    world.playlist("Lecture 1")
+    world.run(LINK, *NOW)
+    world.youtube.calls.clear()
+    done = world.run(LINK, "--yes")
+    assert done.code == 0 and "Up to date. Saved." in done.out and not world.fetched()
+
+
+def test_refused_waits_and_goes_on_every_time(world):
+    """Not only the first time: the count starts again with every video that is saved."""
+    world.playlist(*[f"Lecture {n}" for n in range(1, 7)])
+    details = world.youtube.details
+    tries = {}
+
+    def sometimes(self, video):
+        tries[video] = tries.get(video, 0) + 1
+        if tries[video] == 1:
+            raise Blocked("Sign in to confirm you're not a bot")
+        return details(self, video)
+    world.youtube.details = sometimes
+    try:
+        done = world.run(LINK, *NOW)
+    finally:
+        world.youtube.details = details
+    assert done.code == 0 and done.event("end")[0]["saved"] == 6 and len(done.event("wait")) == 6
+    assert world.youtube.calls.count(("renew", None)) >= 6  # each time as a new session
+
+
+def test_refused_again_and_again_waits_longer_then_stops_and_rests(world, monkeypatch):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 5)])
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (0.01, 0.02, 0.03))
+    waits = []
+    pause = engine.Engine.pause
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: (waits.append((s, why)), pause(self, 0, None))[1])
+    world.run(LINK, *NOW, "--limit", "2")
+    waits.clear()
+    world.youtube.blocks = 99
+    world.youtube.calls.clear()
+    monkeypatch.setattr(engine, "REST", 3600)
+    done = world.run("resume", *NOW)
+    assert done.code == 4 and waits == [(0.01, "youtube_refusing"), (0.02, "youtube_refusing"), (0.03, "youtube_refusing")]
+    assert world.fetched() == ["vid00000003", "vid00000003", "vid00000004", "vid00000003"]  # four questions, then silence
+    assert done.event("end")[0]["saved"] == 2 and done.event("end")[0]["left"] == 2 and world.files() == ["Lecture 1.md", "Lecture 2.md"]
+    # Started again at once, by hand or by a script, it rests before it asks anything.
+    world.youtube.blocks = 0
+    waits.clear()
+    done = world.run("resume", "--yes")
+    assert 3500 < waits[0][0] <= 3600 and "Resting 60 min" in done.out
+    assert done.code == 0 and "4 of 4 saved" in done.out
+    assert world.run("resume", "--yes").out == "Nothing to continue.\n"
+
+
+def test_an_hour_when_youtube_says_an_hour(world, monkeypatch):
+    world.playlist("Lecture 1")
+    waits = []
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: waits.append(s))
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (600, 1800, 3600))
+    details = world.youtube.details
+    monkeypatch.setattr(world.youtube, "details", lambda self, v: details(self, v) if waits else (_ for _ in ()).throw(
+        Blocked("This content isn't available, try again later. Your session has been rate-limited by YouTube for up to an hour.")))
+    assert world.run(LINK, *NOW).code == 0 and waits == [3600]
+
+
+def test_slower_after_every_refusal(world, monkeypatch):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
+    pauses, details, seen = [], world.youtube.details, set()
+    monkeypatch.setattr(world.youtube, "between", (10, 10))
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: why or pauses.append(s))
+
+    def refuses_even_ones(self, video):
+        if int(video[-1]) % 2 == 0 and video not in seen:
+            seen.add(video)
+            raise Blocked("not a bot")
+        return details(self, video)
+    monkeypatch.setattr(world.youtube, "details", refuses_even_ones)
+    assert world.run(LINK, *NOW).code == 0
+    assert pauses == [10, 20, 20, 40, 40, 80]
+
+
+def pauses_of(world, monkeypatch, *between):
+    """Records the pauses instead of making them, to the nearest 5 s: a slow computer spends some of it elsewhere."""
+    pauses = []
+    monkeypatch.setattr(world.youtube, "between", between)
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, s, why=None: pauses.append((5 * round(s / 5), why)))
+    return pauses
+
+
+def test_the_pause_also_counts_from_one_run_to_the_next(world, monkeypatch):
+    """An assistant saves links one by one, or gives several at once: each is a run, but YouTube sees one visitor."""
+    pauses = pauses_of(world, monkeypatch, 15, 15)
+    for n in (1, 2, 3):
+        assert world.run(f"https://youtu.be/vid0000000{n}", *NOW).code == 0
+    assert pauses == [(15, None), (15, None)]
+    world.run("https://youtu.be/vid00000004 https://youtu.be/vid00000005", *NOW)
+    assert pauses == [(15, None)] * 4
+    world.run("https://youtu.be/vid00000004", *NOW)  # already saved, so nobody is asked
+    assert pauses == [(15, None)] * 4
+    world.run("https://youtu.be/vid00000004", *NOW, "--lang", "hi")  # asked again
+    assert pauses == [(15, None)] * 5
+    store.Store(world.home).note_manners(last=time.time() - 10)
+    world.run("https://youtu.be/vid00000006", *NOW)
+    assert pauses[-1] == (5, None)
+    store.Store(world.home).note_manners(last=time.time() - 60)
+    world.run("https://youtu.be/vid00000007", *NOW)
+    store.Store(world.home).note_manners(last=time.time() + 9999)  # the clock was set back
+    world.run("https://youtu.be/vid00000008", *NOW)
+    assert len(pauses) == 6
+
+
+def test_starting_again_does_not_shorten_the_wait(world, monkeypatch):
+    """yt2md is stopped while it waits, and an assistant tries again at once."""
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (600, 1800, 3600))
+    monkeypatch.setattr(world.youtube, "between", (10, 10))
+    world.playlist("Lecture 1", "Lecture 2")
+    waits = []
+
+    def closed(self, seconds, why=None):
+        waits.append((round(seconds, -1), why))
+        if why:
+            raise engine.Interrupted
+    monkeypatch.setattr(engine.Engine, "pause", closed)
+    world.youtube.blocks = 1
+    assert world.run(LINK, *NOW).code == 4 and not waits  # refused at the list already
+    store.Store(world.home).note_manners(until=0, refused=0, slower=1)
+    details, asked = world.youtube.details, []
+    monkeypatch.setattr(world.youtube, "details", lambda self, v: (_ for _ in ()).throw(Blocked("not a bot")) if not asked and not asked.append(v) else details(self, v))
+    assert world.run(LINK, *NOW).code == 130 and waits == [(600, "youtube_refusing")]
+    assert world.run(LINK, *NOW).code == 130 and waits == [(600, "youtube_refusing")] * 2 and len(world.fetched()) == 0  # the rest of the ten minutes comes first
+    store.Store(world.home).note_manners(until=time.time() - 1)
+    waits.clear()
+    assert world.run(LINK, *NOW).code == 0
+    assert waits == [(20, None), (20, None)]  # twice as slow as before it was refused
+    known = store.Store(world.home).manners()
+    store.Store(world.home).note_manners(refused=known["refused"] - engine.SLOW_FOR, last=time.time())
+    waits.clear()
+    world.run("https://youtu.be/vid00000009", *NOW)
+    assert waits == [(10, None)]
+
+
+def test_a_damaged_note_about_youtube_is_no_problem(world):
+    world.home.mkdir(exist_ok=True)
+    for n, damaged in enumerate(("", "[]", '{"last": "x"}', '{"until": null}'), 1):
+        (world.home / "youtube.json").write_text(damaged)
+        assert world.run(f"https://youtu.be/vid0000000{n}", *NOW).code == 0 and "last" in store.Store(world.home).manners()
+
+
+def test_refused_before_it_starts(world):
+    world.playlist("Lecture 1")
+    world.youtube.blocks = 99
+    done = world.run(LINK, *NOW)
+    assert done.code == 4 and done.event("error")[0]["code"] == 4 and not (world.out / "Maths： part 1").exists()
+
+
+def test_internet_lost_and_back(world, monkeypatch):
+    world.playlist("Lecture 1", "Lecture 2")
+    answers = iter([False, False, True])
+    monkeypatch.setattr(engine, "online", lambda: next(answers, True))
+    world.youtube.offline = 1
+    done = world.run(LINK, *NOW)
+    assert done.code == 0 and done.event("wait")[0]["reason"] == "no_internet" and done.event("end")[0]["saved"] == 2
+
+
+def test_internet_lost_for_good(world, monkeypatch):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW, "--limit", "1")
+    monkeypatch.setattr(engine, "online", lambda: False)
+    world.youtube.offline = 99
+    done = world.run("resume", *NOW)
+    assert done.code == 5 and done.event("end")[0]["message"] == "There is no internet connection."
+    assert done.event("end")[0]["left"] == 1
+
+
+def test_stops_when_youtube_changed_something(world):
+    world.playlist("Lecture 0", *[f"BROKEN {n}" for n in range(1, 12)])
+    done = world.run(LINK, "--yes")
+    assert done.code == 1 and len(world.fetched()) == 6 and "yt2md update" in done.out
+    assert "Lecture 0.md" in world.files()
+
+
+def test_disk_problem_stops_and_loses_nothing(world, monkeypatch):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
+    real = store.write_file
+
+    def full(path, content):
+        if path.suffix == ".md":
+            raise OSError(28, "No space left on device")
+        real(path, content)
+    monkeypatch.setattr(store, "write_file", full)
+    done = world.run(LINK, *NOW)
+    assert done.code == 5 and "disk is full" in done.event("end")[0]["message"]
+    monkeypatch.setattr(store, "write_file", real)
+    world.youtube.calls.clear()
+    done = world.run("resume", *NOW)
+    assert done.code == 0 and len(world.files()) == 7
+    assert world.fetched() == ["vid00000006", "vid00000007"]  # the first five were kept as raw data
+
+
+def test_an_unexpected_error_keeps_what_was_done(world, monkeypatch):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 4)])
+    real = world.youtube.details
+
+    def odd(self, vid):
+        if vid.endswith("3"):
+            raise ZeroDivisionError("surprise")
+        return real(self, vid)
+    monkeypatch.setattr(world.youtube, "details", odd)
+    done = world.run(LINK, *NOW)
+    assert done.code == 1 and "ZeroDivisionError" in done.event("error")[0]["message"]
+    assert world.files() == ["Lecture 1.md", "Lecture 2.md"]
+    assert "surprise" in next((world.home / "logs").glob("*.log")).read_text()
+
+
+@pytest.mark.parametrize("damage", ["", "{", '{"videos": 3}'])
+def test_damaged_progress_uses_the_copy(world, damage):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 4)])
+    world.run(LINK, *NOW)
+    next((world.home / "runs").glob("*.json")).write_text(damage)
+    world.youtube.calls.clear()
+    assert world.run(LINK, *NOW).code == 0 and not world.fetched()
+
+
+def test_lost_progress_is_worked_out_from_the_files(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 4)])
+    world.run(LINK, *NOW)
+    for file in (world.home / "runs").iterdir():
+        file.unlink()
+    for file in (world.home / "raw").iterdir():
+        file.unlink()
+    world.youtube.calls.clear()
+    done = world.run(LINK, *NOW)
+    assert done.code == 0 and not world.fetched() and len(world.files()) == 3
+
+
+def test_someone_elses_folder_is_left_alone(world):
+    (world.out / "Maths： part 1").mkdir()
+    (world.out / "Maths： part 1" / "notes.txt").write_text("mine")
+    world.playlist("Lecture 1")
+    world.run(LINK, *NOW)
+    assert world.files() == ["notes.txt"] and "Lecture 1.md" in world.files("Maths： part 1 (2)")
+
+
+def test_a_deleted_file_stays_deleted_and_a_deleted_folder_comes_back(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    (world.out / "Maths： part 1" / "Lecture 1.md").unlink()
+    world.youtube.calls.clear()
+    world.run(LINK, *NOW)
+    assert "Lecture 1.md" not in world.files()
+    __import__("shutil").rmtree(world.out / "Maths： part 1")
+    world.run(LINK, *NOW)
+    assert len(world.files()) == 2 and not world.fetched()
+
+
+def test_another_folder_gets_every_file_without_youtube(world, tmp_path):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    world.youtube.calls.clear()
+    done = world.run(LINK, *NOW, "--out", str(tmp_path / "Study"))
+    assert done.code == 0 and not world.fetched()
+    assert len(list((tmp_path / "Study" / "Maths： part 1").iterdir())) == 2 == len(world.files())
+
+
+def test_rebuild(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    folder = world.out / "Maths： part 1"
+    (folder / "Lecture 1.md").write_text("my own notes")
+    (folder / "Lecture 2.md").unlink()
+    world.youtube.calls.clear()
+    assert world.run("rebuild", str(folder)).code == 2
+    done = world.run("rebuild", str(folder), "--yes")
+    assert done.code == 0 and "Rebuilt 1 files. Kept 1 that you edited." in done.out and not world.youtube.calls
+    assert world.read("Lecture 1.md") == "my own notes" and "sentence 1 of lecture 2" in world.read("Lecture 2.md")
+    assert world.run("rebuild", "/nowhere", "--yes").code == 2
+
+
+def test_large_runs_need_a_clear_yes(world):
+    world.playlist(*[f"Lecture {n}" for n in range(1, 206)])
+    done = world.run(LINK, *NOW)
+    assert done.code == 2 and "--all" in done.event("error")[0]["message"] and not world.fetched()
+    assert not list(world.out.iterdir())  # not even a folder is left
+    done = world.run(LINK, *NOW, "--limit", "2")
+    assert done.code == 0 and done.event("end")[0]["left"] == 203
+    assert world.run(LINK, *NOW, "--all").event("end")[0]["saved"] == 205
+
+
+def test_dry_run_saves_nothing(world, tmp_path):
+    world.playlist("Lecture 1", "PRIVATE 2", "Lecture 3")
+    done = world.run(LINK, *NOW, "--dry-run", "--out", str(tmp_path / "New"))
+    assert done.code == 0 and [v["number"] for v in done.event("video")] == [1, 3] and done.event("video")[0]["result"] == "to_do"
+    assert done.event("start")[0]["seconds_estimate"] == 50 and done.event("start")[0]["folder"] is None
+    assert not (tmp_path / "New").exists() and not world.files() and not list((world.home / "runs").glob("*"))
+
+
+def test_one_video(world):
+    world.playlist("Lecture 5")
+    link = "https://youtu.be/vid00000005"
+    done = world.run(link, *NOW)
+    assert done.code == 0 and [p.name for p in world.out.iterdir()] == ["Lecture 5.md"]
+    assert (world.out / "Lecture 5.md").read_text().startswith("# Lecture 5\n\nA YouTube video by Open College.\n")
+    both = f"https://www.youtube.com/watch?v=vid00000005&list={PL}"
+    assert world.run(both, *NOW).code == 2
+    assert world.run(both, *NOW, "--video").code == 0
+    world.youtube.calls.clear()
+    world.run(both, *NOW, "--playlist")
+    assert world.files() == ["Lecture 5.md"] and not world.fetched()  # saved data is shared
+
+
+def test_several_links_and_the_worst_result(world):
+    world.playlist("Lecture 1")
+    world.playlist("SILENT 2", key="PLother000000", title="Other")
+    done = world.run(LINK, LINK.replace(PL, "PLother000000"), LINK.replace(PL, "PLmissing00000"), *NOW)
+    assert done.code == 2 and len(done.event("end")) == 2 and "private, deleted or mistyped" in done.event("error")[0]["message"]
+
+
+@pytest.mark.parametrize("args, code, says", [
+    (["https://vimeo.com/1"], 2, "not a YouTube link"), ([], 2, "Give a link"), ([LINK, "--limit", "0"], 2, "from 1"),
+    ([LINK, "--limit", "0"], 2, "from 1"), (["resume", "r99"], 2, 'no run "r99"'), (["status", "x"], 2, "nothing after it"),
+    (["rebuild"], 2, "Say which folder"), (["update"], 5, "not set up by the yt2md installer"), (["uninstall", "--yes"], 5, "not set up by"),
+])
+def test_wrong_use_says_what_to_do(world, args, code, says):
+    done = world.run(*args)
+    assert done.code == code and says in done.out
+    done = world.run(*args, "--json")
+    assert done.code == code and (says in done.event("error")[0]["message"])
+
+
+def test_folder_that_cannot_be_used(world):
+    world.playlist("Lecture 1")
+    (world.out / "file").write_text("")
+    done = world.run(LINK, *NOW, "--out", str(world.out / "file"))
+    assert done.code == 5 and "is a file, not a folder" in done.event("error")[0]["message"]
+
+
+def test_one_at_a_time(world):
+    world.playlist("Lecture 1")
+    other = store.Store(world.home)
+    other.lock()
+    done = world.run(LINK, *NOW)
+    assert done.code == 5 and "another window" in done.event("error")[0]["message"]
+    other.unlock()
+    assert world.run(LINK, *NOW).code == 0
+
+
+def test_looking_whether_it_runs_does_not_stop_it_from_starting(world):
+    """`status` takes the lock for a moment. Whoever wants to work then waits that moment."""
+    import threading
+    other = store.Store(world.home)
+    other.lock()
+    threading.Timer(0.2, other.unlock).start()
+    world.playlist("Lecture 1")
+    assert world.run(LINK, *NOW).code == 0
+
+
+def test_hundreds_of_commands_do_not_touch_the_log_of_a_run(world, monkeypatch):
+    world.playlist("Lecture 1")
+    world.run(LINK, *NOW)
+    logs = world.home / "logs"
+    first = next(logs.glob("run-*.log"))
+    for _ in range(50):
+        assert world.run("files", "--json").code == 0
+    assert first.is_file() and sorted(p.name for p in logs.iterdir()) == ["commands.log", first.name]
+    (logs / "commands.log").write_text("x" * 1_100_000)
+    world.run("files")
+    assert (logs / "commands.log").stat().st_size < 1000 and (logs / "commands.old.log").exists()
+    # A log another yt2md has open cannot be deleted on Windows. That is no reason to stop.
+    for n in range(40):
+        (logs / f"run-20200101-0000{n:02}-1.log").write_text("old")
+    unlink = Path.unlink
+    monkeypatch.setattr(Path, "unlink", lambda self, **more: (_ for _ in ()).throw(PermissionError(13, "in use")) if self.name == "run-20200101-000000-1.log" else unlink(self, **more))
+    assert world.run("https://youtu.be/vid00000002", *NOW).code == 0
+    kept = sorted(p.name for p in logs.glob("run-*.log"))
+    assert kept[0] == "run-20200101-000000-1.log" and len(kept) in (cli.LOGS, cli.LOGS + 1) and first.is_file()
+
+
+def test_progress_is_saved_while_others_read_it(world):
+    """On Windows a file somebody reads cannot be replaced at that moment. Here three other programs never stop reading."""
+    import subprocess
+    import sys
+    files, stop = store.Store(world.home), world.home / "stop"
+    run = files.new("playlist", PL, "Maths", world.out)
+    run["videos"] = {f"vid{n:08}": store.new_video(f"vid{n:08}", "x" * 200, n) for n in range(300)}
+    files.save(run)
+
+    code = ("import sys; from pathlib import Path; from yt2md.store import Store\n"
+            "home, seen = Path(sys.argv[1]), []\nprint('reading', flush=True)\n"
+            "while not (home / 'stop').exists(): seen.append(len(Store(home).all()))\nprint(len(seen), seen.count(1))")
+    readers = [subprocess.Popen([sys.executable, "-c", code, str(world.home)], stdout=subprocess.PIPE, text=True) for _ in range(3)]
+    try:
+        assert all(reader.stdout.readline() == "reading\n" for reader in readers)
+        for n in range(40):
+            run["title"] = f"Maths {n}"
+            files.save(run)
+    finally:
+        stop.touch()
+        told = [reader.communicate(timeout=20)[0].split() for reader in readers]
+    assert files.all()[0]["title"] == "Maths 39"
+    assert all(int(right) > int(looks) * 0.9 for looks, right in told), told
+
+
+def test_other_commands_work_while_something_is_saved(world, tmp_path):
+    other = store.Store(world.home)
+    other.lock()
+    try:
+        assert world.run("remember", "study", str(tmp_path), "--json").code == 0 and world.run("forget", "study").code == 0 and world.run("files").code == 0
+        error = world.run("organize", '{"A": ["x"]}', "--json").event("error")[0]
+        assert error["kind"] == "busy" and error["next"][0]["run"] == "yt2md status --json"
+    finally:
+        other.unlock()
+
+
+def test_status(world):
+    assert world.run("status").out == "No runs yet.\n"
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW, "--limit", "1")
+    line = world.run("status").out
+    assert line.startswith("r1") and "1 of 2" in line and "1 left" in line
+    assert world.run("status", "--json").events[0] == {"event": "now", "doing": None} and world.run("status", "--json").event("run")[0]["left"] == 1
+
+
+def test_the_language_is_remembered_by_resume(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW, "--limit", "1", "--lang", "hi")
+    world.run("resume", *NOW)
+    assert {json.loads(f.read_text(encoding="utf-8"))["lang"] for f in world.home.glob("raw/*.json")} == {"hi"}
+
+
+def test_another_language_later_makes_a_second_file(world):
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    before = world.read("Lecture 1.md")
+    done = world.run(LINK, *NOW, "--lang", "hi")
+    assert done.code == 0 and world.files() == ["Lecture 1 (2).md", "Lecture 1.md", "Lecture 2 (2).md", "Lecture 2.md"]
+    assert "Captions: Hindi" in world.read("Lecture 1 (2).md") and world.read("Lecture 1.md") == before
+    world.youtube.calls.clear()
+    world.run(LINK, *NOW, "--lang", "hi")
+    world.run(LINK, *NOW)
+    assert not world.fetched() and len(world.files()) == 4
+    listed = world.run("files", "--json").event("file")
+    assert sorted((Path(f["file"]).name, f["language"]) for f in listed) == [("Lecture 1 (2).md", "Hindi"), ("Lecture 1.md", "English"), ("Lecture 2 (2).md", "Hindi"), ("Lecture 2.md", "English")]
+    # By its code or title the newest is meant, by its path the other one.
+    world.run("move", "vid00000001", "--to", "Hindi")
+    world.run("move", str(world.out / "Maths： part 1/Lecture 1.md"), "--to", "English")
+    assert {Path(f["file"]).relative_to(world.out / "Maths： part 1").as_posix(): f["language"] for f in world.run("files", "--json").event("file")} == {
+        "Hindi/Lecture 1 (2).md": "Hindi", "English/Lecture 1.md": "English", "Lecture 2 (2).md": "Hindi", "Lecture 2.md": "English"}
+
+
+def test_doctor(world):
+    done = world.run("doctor", "--json")
+    seen = done.events[0]
+    assert seen["event"] == "doctor" and set(seen["parts"]) == {"yt-dlp", "youtube-transcript-api", "Rich"}
+    text = json.dumps(seen) + world.run("doctor").out
+    import getpass
+    import socket
+    assert socket.gethostname() not in text and str(Path.home()) not in text
+    assert getpass.getuser() == "root" or getpass.getuser() not in text
+
+
+def test_the_log_names_no_one():
+    import logging
+
+    from yt2md.cli import Private
+    line = Private("%(message)s").format(logging.LogRecord("x", 10, "", 1, f"{Path.home()}/a https://x/?ip=1.2.3.4&b=1", (), None))
+    assert line == "~/a https://x/?ip=...&b=1"
+
+
+def test_same_failure_is_recognised_across_videos():
+    assert engine.signature("ERROR: [youtube] vid00000001: odd") == engine.signature("ERROR: [youtube] abcdefghijk: odd")
+
+
+def test_backup_refused_is_not_youtube_refusing_us(world, monkeypatch):
+    world.playlist("NOCAPS 1", "Lecture 2")
+
+    def refused(self, vid):
+        raise NetworkProblem("the backup tool was refused")
+    monkeypatch.setattr(world.youtube, "backup", refused)
+    done = world.run(LINK, *NOW)
+    assert done.code == 3 and not done.event("wait") and done.event("end")[0]["saved"] == 1
+
+
+def test_uv_messages_are_explained():
+    assert "secure connection" in system.explain_uv("error: invalid peer certificate")
+    assert "internet" in system.explain_uv("error sending request for url")
+    assert "disk is full" in system.explain_uv("No space left on device (os error 28)")
+
+
+def test_the_file_name_is_the_title(world):
+    """Whatever the title holds, on the real disk of this system."""
+    titles = ["What is AI? | Lecture: 1", "C:\\temp \"quoted\" <b>*</b> 50/50 2", ".NET basics 3", "गणित का परिचय: भाग 4", "ما هو الذكاء؟ 5", "👩‍🔬 Science… 6",
+              "Same title 7", "x" * 97 + " 8", "Playlist overview 9", "Ends with dots... 10"]
+    world.playlist(*titles, *titles[6:7])
+    done = world.run(LINK, "--yes", "--json")
+    assert done.code == 0 and done.event("end")[0]["saved"] == 10
+    assert set(world.files()) == {"What is AI？ ｜ Lecture： 1.md", "C：⧹temp ＂quoted＂ ＜b＞＊＜⧸b＞ 50⧸50 2.md", "．NET basics 3.md", "गणित का परिचय： भाग 4.md", "ما هو الذكاء؟ 5.md",
+                                  "👩‍🔬 Science… 6.md", "Same title 7.md", "x" * 97 + " 8.md", "Playlist overview 9.md", "Ends with dots... 10.md"}
+    for title in titles:
+        name = next(v["file"] for v in done.event("video") if v["title"] == title)
+        assert world.read(name).startswith(f"# {title}\n\n")
+
+
+def test_two_videos_with_one_title_both_get_a_file(world, monkeypatch):
+    world.playlist("Lecture 1", "Lecture 2", "Lecture 3")
+    details = world.youtube.details
+    monkeypatch.setattr(world.youtube, "details", lambda self, v: {**details(self, v), "title": "lecture" if v.endswith("2") else "Other" if v.endswith("3") else "Lecture"})
+    world.run(LINK, "--yes")
+    assert world.files() == ["Lecture.md", "Other.md", "lecture (2).md"]
+
+
+def test_hundreds_of_videos_in_one_go(world):
+    world.playlist(*(f"Lecture {n}" for n in range(1, 401)))
+    done = world.run(LINK, "--yes", "--all", "--json")
+    assert done.code == 0 and done.event("end")[0]["saved"] == 400 and len(world.files()) == 400
+
+
+def test_a_drive_that_goes_away_while_a_name_is_chosen(world, monkeypatch):
+    """Windows fails even the question whether a file exists, when its drive was just pulled out."""
+    world.playlist(*(f"Lecture {n}" for n in range(1, 8)))
+    exists, gone = Path.exists, []
+
+    def asked(path, **more):
+        if path.name == "Lecture 3.md" or gone and world.out in path.parents:
+            gone.append(path)
+            raise OSError(1167, "The device is not connected")
+        return exists(path, **more)
+    monkeypatch.setattr(Path, "exists", asked)
+    done = world.run(LINK, "--yes", "--json")
+    monkeypatch.setattr(Path, "exists", exists)
+    assert done.code == 5 and "Cannot write to" in done.event("end")[0]["message"], done.out + done.err
+    done = world.run("resume", "--yes", "--json")
+    assert done.code == 0 and done.event("end")[0]["saved"] == 7 and len(world.files()) == 7
+    assert len(world.fetched()) == 7  # what was fetched before is not fetched again
+
+
+def test_a_drive_that_goes_away_at_any_moment(world, monkeypatch):
+    """Every time the folder is touched, once each, is the moment the drive disappears."""
+    import builtins
+    import logging
+    import os
+    import shutil
+    titles = [f"Lecture {n}" for n in range(1, 8)]
+    touched, gone_at = 0, 0
+
+    def may_go(real, *, which=0):
+        def wrapped(*args, **more):
+            nonlocal touched
+            if world.out in Path(str(args[which])).parents and str(args[which]) != str(world.out):
+                touched += 1
+                if gone_at and touched >= gone_at:
+                    raise OSError(1167, "The device is not connected")
+            return real(*args, **more)
+        return wrapped
+
+    def run(*args):
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "exists", may_go(Path.exists))
+            patch.setattr(Path, "mkdir", may_go(Path.mkdir))
+            patch.setattr(Path, "unlink", may_go(Path.unlink))
+            patch.setattr(os, "replace", may_go(os.replace, which=1))
+            patch.setattr(builtins, "open", may_go(open))
+            return world.run(*args)
+
+    world.playlist(*titles)
+    run(LINK, "--yes", "--json")
+    moments = touched
+    assert moments >= 30
+    codes = set()
+    for gone_at in range(1, moments + 1):
+        shutil.rmtree(world.out)
+        world.out.mkdir()
+        for handler in logging.getLogger("yt2md").handlers:
+            handler.close()  # Windows does not delete an open log
+        shutil.rmtree(world.home)
+        touched = 0
+        codes.add((done := run(LINK, "--yes", "--json")).code)
+        assert done.code in (0, 5), (gone_at, done.out, done.err)
+        done = world.run(LINK, "--yes", "--json")
+        assert done.code == 0, (gone_at, done.out, done.err)
+        assert world.files() == [f"{t}.md" for t in titles], gone_at
+    assert 5 in codes
+
+
+def test_what_a_killed_yt2md_was_writing_is_cleaned_up(world):
+    """Pulling the plug in the middle of writing leaves a temporary file. The next write of the same file removes it."""
+    import os
+    folder = world.out / "Course"
+    folder.mkdir()
+    old, fresh, other, mine = (folder / name for name in (".Lecture [1].md.123.tmp", ".Lecture [1].md.456.tmp", ".Lecture 2.md.123.tmp", ".Lecture [1].md.mine.tmp"))
+    for file in (old, fresh, other, mine):
+        file.write_text("half")
+    for file in (old, other, mine):
+        os.utime(file, (time.time() - 100,) * 2)
+    store.write_file(folder / "Lecture [1].md", "whole")
+    assert sorted(p.name for p in folder.iterdir()) == sorted([fresh.name, other.name, mine.name, "Lecture [1].md"])
+
+
+def test_uninstalling_after_a_kill_leaves_nothing(world, monkeypatch):
+    monkeypatch.setattr(system, "managed", lambda home: True)
+    monkeypatch.setattr(system, "shortcut_files", lambda: [])
+    monkeypatch.setattr(system, "remove_from_path", lambda home: None)
+    if system.os.name == "nt":
+        pytest.skip("a helper does it on Windows, see windows/pc.py and full.py")
+    world.run("remember", "study", str(world.out))
+    (world.home / ".now.json.123.tmp").write_text("{")
+    assert world.run("uninstall", "--yes").code == 0 and not world.home.exists()
