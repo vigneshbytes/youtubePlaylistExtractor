@@ -38,7 +38,11 @@ class Commands(SourceCommands):
         good = [v["url"] for v in verdicts if v["state"] != check.BROKEN]
         steps = []
         if good:
-            steps.append(("Save the ones that work" if count[check.BROKEN] else "Save them", "yt2md " + " ".join(f'"{u}"' for u in good) + " --yes --json"))
+            command = "yt2md " + " ".join(f'"{u}"' for u in good) + " --yes --json"
+            lists = sum(v["state"] != check.BROKEN and "playlist" in v["what"] for v in verdicts)
+            steps.append((("Save the ones that work" if count[check.BROKEN] else "Save them") + (f", with ALL videos of the {'playlist' if lists == 1 else f'{lists} playlists'}" if lists else ""), command))
+            if lists:
+                steps.append((f"When only the first N videos of {'it' if lists == 1 else 'each playlist'} are wanted", command + " --limit N"))
         if count[check.BROKEN]:
             steps.append(("Ask for the right links in place of the broken ones", None))
         self.ui.done("checked", f"\n{count['works']} work, {count['broken']} broken, {count['unsure']} not sure.", **count, next=steps)
@@ -96,7 +100,7 @@ class Commands(SourceCommands):
         if target.exists():
             raise Problem(2, f"There already is a {paths.short(target)}. Nothing was renamed.", "name_taken")
         saved.check_folder(folder, target)
-        return self._carry_out([], [(folder, target)], 1)
+        return self._carry_out([], [(folder, target)], 1, renamed=True)
 
     def plan(self, rest: list[str]) -> dict[str, list[str]]:
         """{folder: [items]} from a file, from what is piped in, or typed. A folder without items is only made."""
@@ -142,8 +146,9 @@ class Commands(SourceCommands):
             raise Problem(2, "Nothing was moved. " + " ".join(str(p) for p in wrong[:10]), wrong[0].kind, wrong[0].next)
         return self._carry_out(files, folders, len(plan), known)
 
-    def _carry_out(self, files: list[tuple[saved.File | None, Path]], folders: list[tuple[Path, Path]], count: int, known: list[saved.File] | None = None) -> int:
+    def _carry_out(self, files: list[tuple[saved.File | None, Path]], folders: list[tuple[Path, Path]], count: int, known: list[saved.File] | None = None, *, renamed: bool = False) -> int:
         known = saved.everything(self.store) if known is None else known
+        left = dict.fromkeys([*(f.path.parent for f, _ in files if f), *(folder.parent for folder, _ in folders)])
         moved, now = 0, Path()
 
         def tell(f: saved.File, before: Path) -> None:
@@ -166,12 +171,15 @@ class Commands(SourceCommands):
                 for before, f in saved.move_folder(folder, target, known, self.store):
                     tell(f, before)
                 self.ui.tell("folder", f"{paths.short(target)}/" + (f"   ({paths.short(folder)} still holds other files)" if folder.exists() else ""),
-                             path=str(target), was=str(folder), result="moved", other_files_stayed=folder.exists())
+                             path=str(target), was=str(folder), result="renamed" if renamed else "moved", other_files_stayed=folder.exists())
         except OSError as error:
             raise Problem(5, f"{paths.short(now)} cannot be moved: {error.strerror or error}. {moved} files were moved before it.", "file",
                           [("See where every file is now", "yt2md files --json")], changed=moved) from None
-        self.ui.done("organized", f"\n{moved} files moved into {count} folders.", moved=moved, folders=count,
-                     next=[("Put them into SurfSense too", "yt2md surfsense organize PLAN.json")])
+        empty = saved.emptied(list(left)) if moved else []
+        steps = [(f"Nothing is left in {', '.join(map(paths.short, empty[:10]))}. yt2md does not delete the folder: the person can" if len(empty) == 1 else
+                  f"Nothing is left in these folders: {', '.join(map(paths.short, empty[:10]))}. yt2md does not delete them: the person can", None)] if empty else []
+        steps.append(("See where every file is now", "yt2md files --json") if renamed else ("Put them into SurfSense too", "yt2md surfsense organize PLAN.json"))
+        self.ui.done("organized", f"\nRenamed, with {moved} files in it." if renamed else f"\n{moved} files moved into {count} folders.", moved=moved, folders=count, empty=list(map(str, empty)), next=steps)
         return 0
 
     # --- remembering ---
@@ -232,7 +240,7 @@ class Commands(SourceCommands):
         if self.args.json:
             self.ui.emit("guide", text=text)
         else:
-            print(text)
+            self.ui.say(text)
         return 0
 
 

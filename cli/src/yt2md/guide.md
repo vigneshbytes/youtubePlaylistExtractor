@@ -26,8 +26,9 @@ Decide the structure yourself when the person leaves it to you: look at what is 
    YouTube it waits 10 to 60 minutes by itself, and starting it again does not shorten that. Do not stop it, do not start a
    second one, and use no VPN, proxy or cookies to get around it. Everything else works meanwhile, except `move`, `rename`,
    `organize` and `rebuild` for files on the computer (`busy`).
-4. The last line of every command has `next`: what can be done now, with the command in `run`. An `error` line has a `kind`, which
-   never changes, a `message` to pass on, and `next` too.
+4. The last line of every command has `next`: what can be done now, with the command in `run`. Words in capitals in it, such as `N`,
+   `ITEM` or `FOLDER`, are yours to fill in. These are proposals: what the person asked for comes first. An `error` line has a
+   `kind`, which never changes, a `message` to pass on, and `next` too.
 5. Ask the person before: saving more than 200 videos (`--all`), adding many files to SurfSense, rearranging what the person
    has arranged, `rebuild`, `update`, `uninstall`.
 6. Never write into SurfSense's folders on the disk yourself, and never change its database. Files put there do not show up, and
@@ -38,7 +39,8 @@ Decide the structure yourself when the person leaves it to you: look at what is 
 
 ```
 yt2md check "TEXT THE PERSON GAVE YOU" --json          which links are in it, which work, what they are called
-yt2md "LINK" "LINK" --yes --json                       save them (in the background)
+yt2md "LINK" "LINK" --yes --json                       save them, playlists with all their videos (in the background)
+yt2md "LINK" --limit 2 --yes --json                    save only the first 2 videos of a playlist
 yt2md status --json                                    how far it is, what it is doing, how long it still takes
 yt2md files --json                                     what was saved: code, title, path, and whether SurfSense has it
 yt2md surfsense tree --json                            which folders and sources SurfSense has
@@ -47,6 +49,8 @@ yt2md surfsense organize plan.json --wait --json       put files and sources whe
 
 For a long text, or on Windows, where quotes in quotes are difficult, write it to a file: `yt2md check --file notes.txt --json`.
 All JSON is plain ASCII, with other letters as `\u0917`, so no terminal can break a title or a path. Read it with a JSON reader.
+Without `--json`, Windows PowerShell breaks Hindi and other letters when it catches the output or sends it to a file with `>`. When the
+person wants a list in a file: `yt2md files --write "list.txt"`, also for `check`, `status`, `surfsense`, `remember`, `guide` and `doctor`.
 
 ## Links
 
@@ -57,6 +61,10 @@ All JSON is plain ASCII, with other letters as `\u0917`, so no terminal can brea
 
 Saving several links checks them first and leaves the broken ones out. A link that names both a video and a playlist
 needs `--video` or `--playlist`.
+
+A playlist link saves **all** of its videos. When the person wants fewer, `--limit N` saves only the first N that are not saved yet.
+It counts for each playlist in the command by itself, and single videos are saved too. The same command again saves the next N.
+How many videos a playlist has: `yt2md "LINK" --dry-run --yes --json`.
 
 ## Plans
 
@@ -81,6 +89,8 @@ An item is a video's 11-character code (best, it is in `files`), its link, a pat
   With `--out FOLDER`, it is made there. A full path works too. A folder is moved with the folders in it, as far as they hold `.md` files.
 - `yt2md rename "D:\Study\Week 1" "Week 01"` gives a folder another name. Files keep the title of their video.
 - `yt2md organize plan.json` does many moves at once.
+
+The last line has `empty`: folders that hold nothing any more. They are left there. Tell the person.
 
 yt2md keeps track of what it moved, so do not move its files in another way.
 
@@ -125,12 +135,14 @@ yt2md surfsense organize plan.json --workspace 5 --wait --json
 - Paths in a command or plan mean the folders as they are **before** it. `--to "/"` is the top, the Library.
 - A folder cannot go where one of its name is (`name_taken`): rename one, or move what is in it. Folders go 8 levels deep (`too_deep`).
   Capitals make no difference in their names.
-- Each source says what became of it in `result`: `added`, `moved`, `already_there`, `elsewhere` (SurfSense has it in the folder `is_in`), `stayed` (the
+- Each folder says `made`, `moved`, `renamed` or `already_there`. Each source says what became of it in `result`: `added`, `moved`, `already_there`, `elsewhere` (SurfSense has it in the folder `is_in`), `stayed` (the
   folder has the same file already) or `refused`. The last line has the numbers, and in `empty` the folders that hold nothing any more.
   yt2md deletes nothing in SurfSense: the person can delete those there.
 - After adding, SurfSense needs a while to read the files (`status` is `pending`, then `ready`). `--wait` waits for it.
 - `search` finds sources that hold **every** word, in any order, and `--phrase` those that hold the words exactly as given. It looks for letters, not
   for meaning. When nothing is found, `words` says how many sources hold each word. Try the rare ones, synonyms, and the language of the source.
+- The best hits come first: words in the title, then whole words, then words that begin with yours (`gate` in "gates"). `inside` names words
+  that are there only as letters in a longer one, as `{"logic": "biological"}`. Such hits come last, and are probably not what is meant.
 - Each source in `tree` has `file`: the copy SurfSense keeps. You may read it, not change it.
 - `read` only shows sources of the workspace in use (`other_workspace`).
 
@@ -144,11 +156,11 @@ yt2md surfsense organize plan.json --workspace 5 --wait --json
 | `wait`, `alive` | saving | why and how long it waits; `alive` comes every minute meanwhile |
 | `end` | saving | `code`, `saved`, `left`, `missing`, `folder` |
 | `now`, `run` | `status` | `now`: `doing` (null when nothing runs), `done`, `to_do`, `seconds_left`, `wait_left`. `run`: one for each playlist |
-| `file`, `files`, `organized` | `files`, `move`, `rename`, `organize` | `video`, `title`, `language`, `file`, `was`, `folder`, `surfsense` |
+| `file`, `files`, `organized` | `files`, `move`, `rename`, `organize` | `video`, `title`, `language`, `file`, `was`, `folder`, `surfsense`; `moved`, `empty` |
 | `workspace` | `surfsense workspace` | `id`, `name`, `result`: `made` or `already_there` |
 | `folder`, `source`, `tree` | `surfsense tree` | `id`, `path`; `title`, `folder`, `status`, `file` |
 | `folder`, `source`, then `mkdir`, `added`, `moved`, `renamed` or `organized` | the changing `surfsense` commands | `result`, `was`; at the end `folders_made`, `folders_moved`, `moved`, `added`, `already_there`, `elsewhere`, `stayed`, `refused`, `empty` |
-| `hit`, `search` | `surfsense search` | `id`, `title`, `folder`, `times`, `excerpt`; `words` |
+| `hit`, `search` | `surfsense search` | `id`, `title`, `folder`, `times`, `inside`, `excerpt`; `words` |
 | `error` | any | `code`, `kind`, `message`; `changed`, when something had been changed before it |
 
 ## Exit codes

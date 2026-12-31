@@ -164,9 +164,13 @@ class SourceCommands:
         hits, found = surfsense.search(books, w, terms, below=self._below(w), most=self.args.limit or 20)
         books.close()
         for hit in hits:
-            self.ui.tell("hit", f"#{hit['id']}  {hit['title']}   in {hit['folder'] or 'Library'}, {hit['times']} times\n    {hit['excerpt']}\n", **hit)
+            only = "".join(f', "{t}" only inside "{longer}"' for t, longer in hit["inside"].items())
+            self.ui.tell("hit", f"#{hit['id']}  {hit['title']}   in {hit['folder'] or 'Library'}, {hit['times']} times{only}\n    {hit['excerpt']}\n", **hit)
         unread = sum(s.status in ("pending", "processing") for s in w.sources)
         steps = [("Read one", f"yt2md surfsense read {hits[0]['id']}{self._at()}")] if hits else []
+        if hits and hits[0]["inside"]:
+            steps.insert(0, ("Probably not what is meant: " + ", ".join(f'"{t}" is only inside longer words, such as "{longer}"' for t, longer in hits[0]["inside"].items())
+                             + ". Try another word", None))
         rare = sorted((t for t, n in found.items() if n), key=lambda t: (found[t], -len(t)))
         if not hits and rare:
             steps.append(("No source holds all of these words. Fewer words find more, and this one is the rarest that is there", f'yt2md surfsense search "{rare[0]}"{self._at()}'))
@@ -194,7 +198,7 @@ class SourceCommands:
             if self.args.json:
                 self.ui.emit("text", id=n, title=title, workspace=space, text=said)
             else:
-                print(said or f"({title} has no text yet)")
+                self.ui.say(said or f"({title} has no text yet)")
         return 0
 
     # --- changing ---
@@ -382,7 +386,8 @@ class SourceCommands:
             count["folders_made" if step.what == "make" else "folders_moved"] += 1
         for number in sorted(changed, key=lambda n: surfsense.key(draft.path(n))):
             path, was = draft.path(number), draft.known.folders[number].path if number in draft.known.folders else None
-            self.ui.tell("folder", f"{path}/   " + ("(new folder)" if was is None else f"(was {was})"), id=draft.number(number), path=path, was=was, result="made" if was is None else "moved", workspace=w.id)
+            result = "made" if was is None else "renamed" if draft.known.folders[number].parent == draft.folders[number].parent else "moved"
+            self.ui.tell("folder", f"{path}/   " + ("(new folder)" if was is None else f"(was {was})"), id=draft.number(number), path=path, was=was, result=result, workspace=w.id)
         for path in wishes.folders if not wishes.files and not wishes.sources else []:
             if (folder := draft.known.folder(path)) and folder.path and folder.id not in changed and not wishes.carry:
                 self.ui.tell("folder", f"{folder.path}/   (was there already)", id=folder.id, path=folder.path, was=folder.path, result="already_there", workspace=w.id)

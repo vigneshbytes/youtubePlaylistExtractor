@@ -206,7 +206,7 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                 continue
             with step(f"A new {name} window knows the command, and a quoted link works"):
                 t = shell(name)
-                t.type("yt2md --version").expect("yt2md 0.4.0", 60)
+                t.type("yt2md --version").expect("yt2md 0.4.1", 60)
                 t.type('yt2md "https://www.youtube.com/watch?v=abc&list=x" --yes').expect("yt2md", 5)
                 t.type("yt2md doctor").expect("Everything is in order", 90)
                 t.type("exit").end(30)

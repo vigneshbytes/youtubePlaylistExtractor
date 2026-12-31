@@ -427,6 +427,15 @@ def awake():
             helper.terminate()
 
 
+def breaks_letters() -> bool:
+    """Windows PowerShell takes what a program says for the alphabet of the console, usually one of 1981, and not for
+    UTF-8. So Hindi breaks when it catches the output or sends it to a file. Command Prompt passes it on as it is."""
+    if os.name != "nt" or sys.stdout.isatty():
+        return False
+    import ctypes
+    return ctypes.windll.kernel32.GetConsoleOutputCP() not in (0, 65001)  # 0: there is no console, so no PowerShell window
+
+
 def open_folder(folder: Path) -> None:
     with contextlib.suppress(OSError):
         if os.name == "nt":

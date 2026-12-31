@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import re
 import urllib.error
 from importlib import resources
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 from conftest import LINK, PL
 
-from yt2md import check, cli, engine, links, store, text, ui
+from yt2md import check, cli, engine, links, store, system, text, ui
 from yt2md.links import Link
 from yt2md.youtube import Blocked
 
@@ -328,3 +329,76 @@ def test_the_guide_matches_the_program(world):
     code = "".join(f.read_text(encoding="utf-8") for f in Path(cli.__file__).parent.glob("*.py"))
     for kind in re.findall(r"`([a-z]+_[a-z_]+)`", guide):
         assert f'"{kind}"' in code or f"{kind}=" in code, kind
+
+
+def test_all_videos_of_a_playlist_are_not_saved_by_surprise(world):
+    """"The first 2 videos of this course" once came back as a command that saves all 41."""
+    steps = world.run("check", f"the first 2 videos of {LINK} and https://youtu.be/vid00000009 and youtu.be/abc12", "--json").event("checked")[0]["next"]
+    assert "ALL videos of the playlist" in steps[0]["why"] and "--limit" not in steps[0]["run"]
+    assert steps[1]["run"] == steps[0]["run"] + " --limit N" and "first N videos of it" in steps[1]["why"]
+    steps = world.run("check", "https://youtu.be/vid00000009", "--json").event("checked")[0]["next"]
+    assert len(steps) == 1 and steps[0]["why"] == "Save them"
+
+
+def test_a_limit_counts_for_each_playlist(world):
+    world.playlist("Lecture 1", "Lecture 2", "Lecture 3")
+    world.playlist("Lecture 4", "Lecture 5", "Lecture 6", key="PLother000000", title="Other")
+    both = f"{LINK} {LINK.replace(PL, 'PLother000000')} https://youtu.be/vid00000009"
+    assert world.run(both, "--limit", "2", "--yes").code == 0
+    assert world.files() == ["Lecture 1.md", "Lecture 2.md"] and world.files("Other") == ["Lecture 4.md", "Lecture 5.md"] and (world.out / "Lecture 9.md").is_file()
+    world.run(LINK, "--limit", "2", "--yes")
+    assert world.files() == ["Lecture 1.md", "Lecture 2.md", "Lecture 3.md"]
+
+
+def test_folders_that_are_left_empty_are_named(world):
+    base = course(world)
+    done = world.run("organize", json.dumps({"Sorted/A": ["vid00000001", "vid00000002"]}), "--out", str(world.out), "--json")
+    end = done.event("organized")[0]
+    assert done.code == 0 and end["empty"] == [str(base / "Week 1")] and "Nothing is left in" in end["next"][0]["why"] and end["next"][0]["run"] is None
+    assert (base / "Week 1/Extra").is_dir()  # said, not deleted
+    end = world.run("move", "vid00000003", "--to", "B", "--json").event("organized")[0]
+    assert end["empty"] == [] and len(end["next"]) == 1
+    (world.out / "Sorted/A/notes.txt").write_text("mine")
+    assert world.run("move", "vid00000001", "vid00000002", "--to", str(world.out / "C"), "--json").event("organized")[0]["empty"] == []
+    assert world.run("move", str(base / "B"), "--to", str(world.out / "D"), "--json").event("organized")[0]["empty"] == []
+
+
+def test_renaming_a_folder_says_so(world):
+    base = course(world)
+    done = world.run("rename", str(base / "Week 1"), "Week 01", "--json")
+    end = done.event("organized")[0]
+    assert done.event("folder")[0]["result"] == "renamed" and end["moved"] == 2 and end["empty"] == [] and [s["run"] for s in end["next"]] == ["yt2md files --json"]
+    assert "Renamed, with 2 files in it." in world.run("rename", str(base / "Week 01"), "Week 1").out
+
+
+def test_an_answer_goes_into_a_file(world, tmp_path):
+    """For people in Windows PowerShell, whose > breaks every letter that English does not have."""
+    saved = tmp_path / "गणित का परिचय？.md"
+    saved.write_text("# गणित", encoding="utf-8")
+    file = tmp_path / "list.txt"
+    done = world.run("files", str(saved), "--write", str(file))
+    assert done.code == 0 and done.out == "" and "Written to" in done.err
+    assert file.read_bytes().startswith(b"\xef\xbb\xbf") == (os.name == "nt") and "गणित का परिचय？.md" in file.read_text(encoding="utf-8-sig")
+    world.playlist("Lecture 1")
+    world.run(LINK, "--yes")
+    again = world.run("files", "--write", str(file), "--json")
+    assert again.code == 2 and again.event("error")[0]["kind"] == "name_taken" and "गणित का परिचय？.md" in file.read_text(encoding="utf-8-sig")
+    assert world.run("files", "--write", str(tmp_path / "no such folder/list.txt")).code == 5
+    assert world.run("guide", "--write", str(tmp_path / "guide.md")).code == 0 and "Exit codes" in (tmp_path / "guide.md").read_text(encoding="utf-8")
+    assert world.run("files", "--json", "--write", str(tmp_path / "list.json")).code == 0 and json.loads((tmp_path / "list.json").read_text(encoding="ascii").splitlines()[0])["video"] == "vid00000001"
+    assert world.run(LINK, "--yes", "--write", str(tmp_path / "x.txt")).code == 2 and not (tmp_path / "x.txt").exists()
+    mistake = world.run("files", "nothing like this", "--write", str(tmp_path / "y.txt"))
+    assert mistake.code == 2 and "is no saved file" in mistake.out and not (tmp_path / "y.txt").exists() and "Written" not in mistake.err
+
+
+def test_broken_letters_are_announced(world, monkeypatch, tmp_path):
+    (tmp_path / "गणित.md").write_text("# गणित", encoding="utf-8")
+    monkeypatch.setattr(system, "breaks_letters", lambda: True)
+    assert "--write" in world.run("files", str(tmp_path / "गणित.md")).err
+    for harmless in (["files", str(tmp_path / "गणित.md"), "--json"], ["files", str(tmp_path / "गणित.md"), "--write", str(tmp_path / "list.txt")], ["guide"]):
+        assert "breaks" not in (said := world.run(*harmless)).err and "Note" not in said.err
+
+
+def test_two_messages_in_one_are_two_sentences(world):
+    error = world.run("organize", '{"A": ["one thing"], "B": ["other thing"]}', "--json").event("error")[0]["message"]
+    assert error.count('"yt2md files".') == 2

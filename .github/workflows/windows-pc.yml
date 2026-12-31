@@ -65,6 +65,7 @@ jobs:
         run: |
           foreach ($f in 'deno', 'yt2md-notes', 'my-python') { New-Item -ItemType Directory "$env:LOCALAPPDATA\$f" | Out-Null; Set-Content "$env:LOCALAPPDATA\$f\keep.txt" 'mine' }
           Set-Content "$env:LOCALAPPDATA\yt-dlp.exe" 'mine'
+          Set-Content "$env:USERPROFILE\yt2md-test-report.md" 'the report of last time'
           $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
           $path = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
           $key.SetValue('Path', "%USERPROFILE%\my tools\;;C:\yt2md-things\bin;$path", 'ExpandString')
@@ -118,6 +119,7 @@ jobs:
           if (Compare-Object (Get-Content "$env:RUNNER_TEMP\packages.txt") (python -m pip list)) { throw 'the packages of Python were changed' }
           if ((Get-Content "$env:RUNNER_TEMP\python.txt") -ne (python -c "import sys; print(sys.version, sys.executable)")) { throw 'Python was changed' }
           if (Test-Path "$env:LOCALAPPDATA\yt2md") { throw 'yt2md was left' }
+          if ((Get-Content "$env:USERPROFILE\yt2md-test-report.md") -ne 'the report of last time') { throw 'the report of last time was lost' }
           $kept = Get-ChildItem $env:USERPROFILE -Filter 'yt2md-old-data*'
           if (@($kept).Count -ne 1 -or -not (Test-Path "$($kept.FullName)\runs\playlist-PLx.json")) { throw 'the old progress was lost' }
           Write-Host 'GOOD: Python, its packages, PATH, and the other files are as before, and the old progress was kept'
@@ -125,6 +127,6 @@ jobs:
         if: always()
         shell: powershell
         run: |
-          Get-Content "$env:USERPROFILE\yt2md-test-report.md" -Encoding UTF8
+          Get-ChildItem $env:USERPROFILE -Filter 'yt2md-test-report-*.md' | Get-Content -Encoding UTF8
           Get-ChildItem $env:USERPROFILE -Filter 'yt2md*' | ForEach-Object { "LEFT: $($_.Name)" }
           "TOOL LEFT: $(Test-Path "$env:LOCALAPPDATA\yt2md")"

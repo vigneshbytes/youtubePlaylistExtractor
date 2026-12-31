@@ -54,8 +54,10 @@ class Plain:
         self.pace = None
         self.to_do = 0
         self.last_sign = 0.0
+        self.foreign = False  # whether letters outside of ASCII were shown
 
     def print(self, line: str = "") -> None:
+        self.foreign = self.foreign or not line.isascii()
         print(line, flush=True)
 
     def say(self, line: str = "") -> None:
@@ -232,7 +234,7 @@ class Live(Plain):
         self.wait_until = None
 
     def print(self, line: str = "", style: str | None = None) -> None:
-        self.console.print(line, style=style, markup=False, soft_wrap=not self.live)
+        self.console.print(line, style=style, markup=False, emoji=False, soft_wrap=not self.live)
 
     def warn(self, line: str) -> None:
         self.print(f"! {line}", "yellow")

@@ -14,6 +14,7 @@
 # copy of Python that only yt2md uses. Your own Python and all other programs are somewhere else. They are never changed,
 # and finish compares them with how they were before. If something unexpected is in the folder, nothing is removed.
 # finish removes the new one, too. What stays is the report, %USERPROFILE%\yt2md-test-report.md, and the copy, if one was made.
+# A report of an earlier test is not touched: then the new one gets the time in its name.
 # Everything the test itself needs is in one folder, %USERPROFILE%\yt2md-test. No administrator rights.
 # In SurfSense it uses a workspace of its own, which it deletes again. It opens no personal files, takes no pictures, and
 # masks the names of user and computer. If something breaks off in the middle, finish can always be run.
@@ -112,6 +113,12 @@ finally {
 }
 
 if ($Part -eq 'finish') {
+  # Chosen once, so running finish again does not make a second one.
+  if (Test-Path "$folder\report-name") { $report = (Get-Content "$folder\report-name" -TotalCount 1 -Encoding UTF8).Trim() }
+  else {
+    if (Test-Path $report) { $report = $report -replace '\.md$', "-$(Get-Date -Format 'yyyyMMdd-HHmmss').md" }
+    if (Test-Path $folder) { Set-Content "$folder\report-name" $report -Encoding UTF8 }
+  }
   if (Test-Path "$folder\report.md") { Copy-Item "$folder\report.md" $report -Force }
   # Without state.json, prepare did not get as far as changing anything.
   if ((Test-Path "$folder\state.json") -and -not (Test-Path "$folder\complete")) {

@@ -55,7 +55,7 @@ def pick(item: str, known: list[File]) -> list[File]:
     if RUN.fullmatch(said):
         if found := [f for f in newest if f.run["run"] == said.lower()]:
             return found
-        raise Problem(2, f"No saved files belong to run {said}. See the runs with: yt2md status", "not_found")
+        raise Problem(2, f'No saved files belong to run {said}. See the runs with "yt2md status".', "not_found")
     try:
         path = Path(said).expanduser()
         if path.is_file():
@@ -76,7 +76,7 @@ def pick(item: str, known: list[File]) -> list[File]:
     near = difflib.get_close_matches(wanted, {f.title.casefold(): f for f in newest}, 3, 0.6)
     near = [f for n in near for f in newest if f.title.casefold() == n][:3]
     raise Problem(2, f'"{said[:120]}" is no saved file.' + (" Did you mean " + " or ".join(f'"{f.title}" ({f.video["id"]})' for f in near) + "?" if near else "")
-                  + " See what there is with: yt2md files", "not_found", [("See every saved file", "yt2md files --json")])
+                  + ' See what there is with "yt2md files".', "not_found", [("See every saved file", "yt2md files --json")])
 
 
 def inside(folder: Path) -> list[Path]:
@@ -92,6 +92,17 @@ def as_folder(item: str) -> Path | None:
         return path if not RUN.fullmatch(item.strip()) and path.is_dir() else None
     except OSError:
         return None
+
+
+def emptied(folders: list[Path]) -> list[Path]:
+    """Of the folders that files were taken from, those with no file left in them or in the folders in them."""
+    def bare(folder: Path) -> bool:
+        try:
+            return folder.is_dir() and all(p.is_dir() for p in folder.rglob("*"))
+        except OSError:
+            return False
+    empty = [f for f in folders if bare(f)]
+    return sorted(f for f in empty if not any(other in f.parents for other in empty))
 
 
 def _known(path: Path, known: list[File]) -> File:

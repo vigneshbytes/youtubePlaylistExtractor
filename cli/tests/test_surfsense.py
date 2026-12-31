@@ -389,3 +389,50 @@ def test_a_search_that_finds_nothing_says_how_to_go_on(world, desk, notes):
     assert world.run("surfsense", "search", "numbers.", "a", "network", "--phrase", "--json").event("hit")
     assert not world.run("surfsense", "search", "network", "a", "--phrase", "--json").event("hit")
     assert world.run("surfsense", "search", "zebra", "--json").event("search")[0]["next"][0]["run"] is None
+
+
+def put(world, desk, tmp_path, texts):
+    folder = tmp_path / "texts"
+    folder.mkdir()
+    for name, text in texts.items():
+        (folder / f"{name}.md").write_text(text, encoding="utf-8")
+    assert world.run("surfsense", "add", str(folder), "--to", "Texts").code == 0
+    desk.read()
+
+
+def test_letters_inside_another_word_come_last_and_say_so(world, desk, tmp_path):
+    """A search for "logic" once put a text with nothing but "biological" first."""
+    put(world, desk, tmp_path, {"1 Brain": "Biological neurons. " * 9, "2 Course": "We come to logic later.", "3 Many": "Logic, logic and logic. Biological too.", "4 Title of logic": "Nothing else.",
+                                "5 Adverb": "Logically so."})
+    done = world.run("surfsense", "search", "logic", "--json")
+    hits = done.event("hit")
+    assert [h["title"][0] for h in hits] == ["4", "3", "2", "5", "1"]
+    assert [h["inside"] for h in hits] == [{}, {}, {}, {}, {"logic": "biological"}] and [h["times"] for h in hits] == [0, 3, 1, 1, 9]
+    assert "come to logic" in hits[2]["excerpt"] and done.event("search")[0]["next"][0]["run"].endswith(f"read {hits[0]['id']}")
+    only = world.run("surfsense", "search", "ologic neuron", "--json")
+    first = only.event("search")[0]["next"][0]
+    assert only.code == 0 and first["run"] is None and '"ologic" is only inside longer words, such as "biological"' in first["why"]
+    assert '"ologic" only inside "biological"' in world.run("surfsense", "search", "ologic").out
+
+
+def test_word_edges_in_other_languages(world, desk, tmp_path):
+    """Hindi's vowel signs belong to the word. Chinese has no spaces, so there is nothing to warn of."""
+    put(world, desk, tmp_path, {"1 Art": "कला और कला और कला।", "2 Yesterday": "वह कल आया।", "3 Inside": "यह सकल है।", "4 Chinese": "我们学习数学和逻辑。", "5 Code": "The c++ language, and logic_gate(x)."})
+    hits = world.run("surfsense", "search", "कल", "--json").event("hit")
+    assert [(h["title"][0], bool(h["inside"])) for h in hits] == [("2", False), ("1", False), ("3", True)] and hits[2]["inside"] == {"कल": "सकल"}
+    for words in ("数学", "c++", "gate", "logic"):
+        (hit,) = world.run("surfsense", "search", words, "--json").event("hit")
+        assert hit["inside"] == {} and hit["times"] == 1, words
+
+
+def test_the_excerpt_shows_the_word_and_not_its_letters(world, desk, tmp_path):
+    put(world, desk, tmp_path, {"Long": "biological " * 200 + "and then the logic gates. " + "biological " * 200})
+    (hit,) = world.run("surfsense", "search", "logic", "--json").event("hit")
+    assert "the logic gates" in hit["excerpt"] and hit["times"] == 1
+
+
+def test_a_renamed_folder_is_called_renamed(world, desk):
+    world.run("surfsense", "mkdir", "A/B")
+    done = world.run("surfsense", "rename", "A/B", "C", "--json")
+    assert [(f["result"], f["was"], f["path"]) for f in done.event("folder")] == [("renamed", "A/B", "A/C")]
+    assert world.run("surfsense", "move", "A/C", "--to", "/", "--json").event("folder")[0]["result"] == "moved"

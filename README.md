@@ -110,7 +110,7 @@ wget -qO- https://vigneshbytes.github.io/youtubePlaylistExtractor/install.sh | s
   Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two
 
   ✓ Windows 11, AMD64, 8 cores, 16 GB memory, 120 GB free
-  ✓ yt2md 0.4.0 on Python 3.13.18
+  ✓ yt2md 0.4.1 on Python 3.13.18
   ✓ yt-dlp                  2026.12.12
   ✓ youtube-transcript-api  1.2.6
   ✓ Rich                    15.0.0
@@ -185,11 +185,12 @@ To never have to say it again, put the sentence in the file your assistant alway
 | Save into folders of my own | `yt2md "LINK" --folder "Maths/Week 1"` |
 | See what is running, and what is missing | `yt2md status` |
 | See every file I saved | `yt2md files` |
+| Get that list as a file | `yt2md files --write "list.txt"` |
 | File some of them in a folder | `yt2md move "TITLE" "TITLE" --to "Week 2"` |
 | Give a folder another name | `yt2md rename "FOLDER" "Week 02"` |
 | Give a folder a name | `yt2md remember study "D:\Study"`, then `--out study` |
 | Save there from now on | `yt2md remember out "D:\Study"` |
-| Try only the first 5 videos | `yt2md "LINK" --limit 5` |
+| Save only the first 5 videos | `yt2md "LINK" --limit 5`. The same again saves the next 5 |
 | Try skipped videos again too | `yt2md "LINK" --retry-skipped` |
 | Write the files again, without YouTube (then delete the old ones in SurfSense) | `yt2md rebuild "FOLDER"` |
 | Check and repair the tool | `yt2md doctor` |
@@ -325,13 +326,14 @@ An `ITEM` is a file, a folder, a run such as `r3`, a video's code or link, or a 
 | `--file FILE` | | Reads the text or the plan from a file. `-` in place of a text reads what is piped in |
 | `--offline` | off | For `check`: looks only at the form of the links |
 | `--lang CODE` | spoken language | Another caption language, such as `hi`, if the video has it. For videos saved before, it makes a second file |
-| `--limit N` | none | Only the first N videos not saved yet. For `surfsense search`: at most N results |
+| `--limit N` | none | Only the first N videos not saved yet, of each playlist. For `surfsense search`: at most N results |
 | `--all` | off | Confirms a run of more than 200 videos. Remembered, so `resume` does not need it again |
 | `--video` / `--playlist` | asks | What to take when a link names both |
 | `--retry-skipped` | off | Also tries `skipped` videos (private, deleted and so on) and `listed` ones (no captions) again |
 | `--dry-run` | off | Shows what would be fetched and how long it takes, saves nothing |
 | `--yes` | off | Asks nothing and takes the safe answer |
 | `--json` | off | One JSON object per line on standard output; messages go to standard error |
+| `--write FILE` | | Writes the answer into a new file instead of showing it, for `check`, `status`, `files`, `surfsense`, `remember`, `guide` and `doctor`. Use it in Windows PowerShell in place of `>`, which breaks Hindi and other letters |
 | `--plain` | automatic | No colours, symbols or moving bar |
 | `--verbose` | off | Adds technical detail |
 | `--version`, `--help` | | |
@@ -523,13 +525,15 @@ partly seen:
 
 - **Seen working** on a home connection in Windows 11: 41 videos one after another with version 0.2.0, without a refusal, with captions by a person;
   automatic captions and the backup tool, on one video each. With version 0.1.0 YouTube refused once, after 6 videos. yt2md waited 10 minutes and saved the rest.
-- **Seen failing** there with version 0.3.0: a refusal at the fourth video, in runs started seconds after each other, and again after 10 minutes. Since
-  version 0.4.0 the pauses also hold from one run to the next. Whether that was the reason is not proven.
+- **Refused there, twice at the fourth video.** With version 0.3.0, in runs started seconds after each other, and again after 10 minutes. With version 0.4.0,
+  although the pauses now also hold from one run to the next: yt2md waited 10 minutes, saved the same video, and all others after it. So it is not
+  the video, and not only the pauses. The reason is not known. Expect that a run may wait for 10 minutes near its beginning.
 - **Not yet seen:** saving going on after a second refusal, and runs of hundreds of videos.
 - **Not tried:** Smart App Control, and antivirus programs other than Windows Defender.
 
-**With SurfSense.** Finding it, making folders, adding, moving, searching and reading worked with the installed SurfSense 2.4.0 on Windows 11, with version 0.3.0. Making
-workspaces and moving and renaming whole folders is new in 0.4.0, and was tested against the real local service of SurfSense 2.4.0, started from its source on Linux.
+**With SurfSense.** Everything in the table above worked with the installed SurfSense 2.4.0 on Windows 11, with version 0.4.0: finding it, making a workspace and folders,
+adding, moving, renaming, plans, searching and reading. Not yet seen there: saving a new video and adding it in one command. What is new in version 0.4.1, such as the order of
+search results, was tested against the real local service of SurfSense 2.4.0, started from its source on Linux.
 
 On a Windows computer of your own, [`run.ps1`](cli/tests/windows/run.ps1) does all of this once, with real
 videos, and removes every trace of itself afterwards.

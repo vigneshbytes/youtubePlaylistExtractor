@@ -11,6 +11,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from typing import TextIO
 
 from yt2md import __version__, check, engine, links, memory, paths, saved, store, system, text, ui
 from yt2md.commands import Commands
@@ -20,7 +21,8 @@ from yt2md.youtube import Blocked, NetworkProblem, NoPlaylist, YouTube
 COMMANDS = ("check", "resume", "status", "files", "move", "rename", "organize", "remember", "forget", "surfsense", "guide", "rebuild", "doctor", "update", "uninstall")
 # Options that belong to some commands only, so a mistake is said and not silently ignored. "" is saving.
 ONLY = {"file": ("", "check", "organize", "surfsense"), "folder": ("", "surfsense"), "to": ("move", "surfsense"), "surfsense": ("",), "workspace": ("", "surfsense"),
-        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "phrase": ("surfsense",), "out": ("", "move", "organize"), "lang": ("", "resume"), "limit": ("", "resume", "surfsense")}
+        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "phrase": ("surfsense",), "out": ("", "move", "organize"), "lang": ("", "resume"), "limit": ("", "resume", "surfsense"),
+        "write": ("check", "status", "files", "surfsense", "remember", "guide", "doctor")}
 MANY = 200
 LOGS = 30  # saving runs whose logs are kept
 log = logging.getLogger("yt2md")
@@ -72,7 +74,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--file", metavar="FILE", help="read the text, or the plan, from this file")
     p.add_argument("--offline", action="store_true", help="for check: only looks at the form of the links")
     p.add_argument("--lang", metavar="CODE", help="another caption language, such as hi, if the video has it")
-    p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet")
+    p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet, of each playlist; for surfsense search: at most N results")
     p.add_argument("--all", action="store_true", help=f"confirms a run of more than {MANY} videos")
     which = p.add_mutually_exclusive_group()
     which.add_argument("--video", action="store_true", help="when a link names both: only the video")
@@ -81,6 +83,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="shows what would be fetched, saves nothing")
     p.add_argument("--yes", action="store_true", help="asks nothing and takes the safe answer")
     p.add_argument("--json", action="store_true", help="one JSON object per line on standard output")
+    p.add_argument("--write", metavar="FILE", help="writes the answer into this new file instead of showing it. In Windows PowerShell, > breaks Hindi and other letters, this does not")
     p.add_argument("--plain", action="store_true", help="no colours, symbols or moving bar")
     p.add_argument("--verbose", action="store_true", help="adds technical detail")
     p.add_argument("--version", action="version", version=f"yt2md {__version__}")
@@ -92,7 +95,7 @@ class App(Commands):
     def __init__(self, args: argparse.Namespace, make_youtube=YouTube) -> None:
         self.args = args
         self.home = paths.tool_home()
-        self.ui = ui.choose(as_json=args.json, plain=args.plain, yes=args.yes)
+        self.ui = ui.choose(as_json=args.json, plain=args.plain or bool(args.write), yes=args.yes)
         self.store = store.Store(self.home)
         self.memory = memory.Memory(self.home)
         self.stop = engine.Stop()
@@ -113,6 +116,8 @@ class App(Commands):
                 raise Problem(2, f"--{option} does nothing with {'yt2md ' + name if name else 'saving'}. See: yt2md --help")
         if name in ("status", "doctor", "update", "uninstall", "guide") and rest:
             raise Problem(2, f'"yt2md {name}" takes nothing after it.')
+        if a.write:
+            sys.stdout = self.new_file(a.write)
         if name in ("status", "guide"):  # these never wait for anything, not even for the log
             return self.status() if name == "status" else self.do_guide()
         self.start_log(name)
@@ -145,6 +150,17 @@ class App(Commands):
                 raise Problem(2, f'Give a link: yt2md "{links.EXAMPLE}"')
             self.guided = True
             return self.guide()
+
+    def new_file(self, name: str) -> TextIO:
+        """For --write. Never over something that is there: a slip of the hand must not cost anybody a file."""
+        path = self.memory.folder(name)
+        try:
+            # Windows' own programs know by the mark at its beginning that a file is UTF-8. JSON is plain ASCII.
+            return open(path, "x", encoding="utf-8-sig" if os.name == "nt" and not self.args.json else "utf-8")
+        except FileExistsError:
+            raise Problem(2, f"{paths.short(path)} is there already. Give another name, or delete it first. Nothing was written.", "name_taken") from None
+        except OSError as error:
+            raise Problem(5, f"{paths.short(path)} cannot be written: {error.strerror or error}.", "file") from None
 
     def usable(self, said: str) -> tuple[list[links.Link], int]:
         """The links to work on, and how many had to be left out. With several, they are looked up first,
@@ -733,6 +749,7 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
             stream.reconfigure(encoding=None if stream.isatty() else "utf-8", errors="replace")
     args = parser().parse_args(argv)
     app = App(args, make_youtube)
+    screen = sys.stdout
     old = signal.signal(signal.SIGINT, app.stop)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, lambda *_: setattr(app.stop, "pressed", 2))
@@ -777,6 +794,17 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
     finally:
         app.ui.close()
         signal.signal(signal.SIGINT, old)
+        if args.write and sys.stdout is not screen:
+            file, sys.stdout = sys.stdout, screen
+            with contextlib.suppress(OSError):
+                file.close()
+            made = Path(file.name)
+            if problem and made.is_file() and made.stat().st_size <= 3:  # nothing in it but the mark at its beginning
+                made.unlink()
+            else:
+                print(f"Written to {paths.short(made)}", file=sys.stderr)
+    if app.ui.foreign and not args.write and not args.json and system.breaks_letters():
+        print('Note: when PowerShell catches or redirects this, Hindi and other letters break. For a file, use --write "FILE.txt" instead of >. For a program, use --json.', file=sys.stderr)
     if problem:
         code = problem.code
         app.ui.problem(problem)

@@ -7,7 +7,8 @@ Started by full.ps1, which says how. Four parts, each a command of its own:
     finish    removes everything, looks for leftovers, writes the report
 
 In SurfSense it changes nothing but the workspace it made itself, which it knows by number and by a random name.
-Of the others it counts folders and sources, and compares before and after. No names or texts of theirs are shown."""
+Of the others it counts folders and sources, and compares a fingerprint before and after: numbers, places, sizes and
+lengths. Their names and texts are not read."""
 
 import contextlib
 import hashlib
@@ -35,6 +36,7 @@ NETWORKS = "https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1_67000Dx_ZCJB
 LANGUAGES = "iv-5mZ_9CPY"  # an English lecture with captions in many languages, and none made by YouTube
 MATHS = "F9BZ5JsnjYM"
 FIRST = "aircAruvnKk"  # the first video of NETWORKS
+NEW = "wjZofJX0v4M"  # not saved by anything else in this test
 
 LINKS = f"""Hi, my notes. Lectures: {NETWORKS}, and [this one](https://youtu.be/{MATHS}).
 A short: https://www.youtube.com/shorts/{FIRST} and on the phone <https://m.youtube.com/watch?v={LANGUAGES}&t=30s>.
@@ -230,7 +232,8 @@ def test_links() -> None:
         for f in found:
             note(f"{f['state']:<7} {f['kind'] or f['what']:<14} {f['text'][:75]}" + (f"  = {f['title'][:60]}" if f["title"] else ""))
         assert [f["kind"] or f["state"] for f in found] == EXPECTED
-        assert done.event("checked")[0]["next"][0]["run"].count("https://") == 4
+        steps = done.event("checked")[0]["next"]
+        assert steps[0]["run"].count("https://") == 4 and "ALL videos" in steps[0]["why"] and steps[1]["run"].endswith("--limit N"), steps
     attempt("Links", "13 real links in a messy text: which work, which do not, and why", real)
 
     def ways(note):
@@ -337,6 +340,7 @@ def test_files() -> None:
         plan = FILES / "plan.json"
         plan.write_text(json.dumps({"All/Hindi": [str(folder / "Week 1/गणित का परिचय.md")], "All/Leaves": [str(file)]}, ensure_ascii=False), encoding="utf-8-sig")
         done = yt2md("organize", "plan.json", "--out", FILES / "Sorted", "--json").is_code(0)
+        assert done.event("organized")[0]["empty"] == [str(file.parent)], done.event("organized")
         assert (FILES / "Sorted/All/Hindi/गणित का परिचय.md").is_file() and (FILES / "Sorted/All/Leaves/Plants.md").is_file()
         plan.write_text(json.dumps({"Other": [str(FILES / "Sorted/All/Leaves/Plants.md"), "no such thing"]}), encoding="utf-8")
         wrong = yt2md("organize", "plan.json", "--json").is_code(2).event("error")[0]
@@ -411,8 +415,8 @@ def others() -> dict:
     db = sqlite3.connect(f"{data.as_uri()}?mode=ro{'&immutable=1' if closed else ''}", uri=True)
     for (number,) in db.execute("SELECT id FROM workspaces ORDER BY id").fetchall():
         if number != mine:
-            folders = db.execute("SELECT id, parent_id, name FROM folders WHERE workspace_id = ? AND state IN ('ready', 'placeholder') ORDER BY id", (number,)).fetchall()
-            sources = db.execute("SELECT id, title, folder_id, dedup_key, length(content) FROM documents WHERE workspace_id = ? ORDER BY id", (number,)).fetchall()
+            folders = db.execute("SELECT id, parent_id, length(name) FROM folders WHERE workspace_id = ? AND state IN ('ready', 'placeholder') ORDER BY id", (number,)).fetchall()
+            sources = db.execute("SELECT id, length(title), folder_id, dedup_key, length(content) FROM documents WHERE workspace_id = ? ORDER BY id", (number,)).fetchall()
             result[str(number)] = {"folders": len(folders), "sources": len(sources), "print": hashlib.sha256(repr((folders, sources)).encode()).hexdigest()[:16]}
     db.close()
     return result
@@ -510,7 +514,10 @@ def test_surfsense() -> None:
                                f"[IO.File]::WriteAllText('{out}', (($lines | ForEach-Object {{ ($_ | ConvertFrom-Json).title }}) -join \"`n\"))"], capture_output=True, env=surroundings(), timeout=60)
         titles = out.read_text(encoding="utf-8").split("\n") if out.exists() else said.stderr
         assert "गणित का परिचय.md" in titles and "What is a set？ ｜ Part 1 & 2.md" in titles, titles
-        note("a normal Windows PowerShell reads Hindi and special signs without breaking them")
+        plain = FILES / "tree.txt"
+        caught = subprocess.run(["powershell", "-NoProfile", "-Command", f"& '{COMMAND[0]}' surfsense tree --write '{plain}'"], capture_output=True, env=surroundings(), timeout=60)
+        assert caught.returncode == 0 and "गणित का परिचय.md" in plain.read_text(encoding="utf-8-sig"), caught
+        note("a normal Windows PowerShell reads Hindi and special signs without breaking them, with --json and with --write")
     attempt("SurfSense", "Hindi titles in a normal PowerShell", hindi, needs=needs)
 
     def looking(note):
@@ -524,9 +531,11 @@ def test_surfsense() -> None:
         for words, extra, hits in (("empty NUMBERS", [], 1), ('"holds nothing"', [], 1), ("नothing like this", [], 0), ("empty", ["--folder", "Course"], 0), ("empty", ["--folder", "samples"], 1), ("गणित विज्ञान", [], 1)):
             found = yt2md("surfsense", "search", words, *extra, "--json").is_code(0 if hits else 3).event("hit")
             assert len(found) == hits, (words, extra, found)
+        hits = yt2md("surfsense", "search", "all", "--folder", "samples", "--json").is_code(0).event("hit")  # "nothing at all", and "called"
+        assert [(h["title"], h["inside"]) for h in hits] == [(title, {}), ("Plants.md", {"all": "called"})], hits
         text = yt2md("surfsense", "read", there[title]["id"], "--json").is_code(0).event("text")[0]["text"]
         assert "The empty set holds nothing at all." in text
-        note(f"tree: {len(there)} sources; search by words, by phrase and by folder; the text of a source")
+        note(f"tree: {len(there)} sources; search by words, by phrase and by folder, whole words before letters inside other words; the text of a source")
     attempt("SurfSense", "Looking: tree, search, read", looking, needs=needs)
 
     def everything(note):
@@ -557,11 +566,11 @@ def test_surfsense() -> None:
     attempt("SurfSense", "One plan that adds real videos and moves a source, in nested folders", everything, needs=needs)
 
     def one_go(note):
-        done = save(f"https://youtu.be/{MATHS}", "--out", FILES, "--folder", "Videos", "--surfsense", "One go/Maths").is_code(0, 3)
-        results = [s["result"] for s in done.event("source")]
-        note(f"after saving: {results}")
-        assert results and results[0] in ("added", "elsewhere")
-    attempt("SurfSense", "Saving and adding in one command", one_go, needs="youtube" if state().get("youtube") else needs)
+        assert NEW not in {f["video"] for f in yt2md("files", "--json").event("file")}
+        done = save(f"https://youtu.be/{NEW}", "--out", FILES, "--folder", "Videos", "--surfsense", "One go/Networks", "--wait").is_code(0)
+        assert [s["result"] for s in done.event("source")] == ["added"] and [r["status"] for r in done.event("read")] == ["ready"], done.out[-900:]
+        note(f"a new video was saved, added and read by SurfSense in {done.seconds:.0f} s: " + describe(next(f for f in (FILES / "Videos").glob("*.md") if NEW in f.read_text(encoding="utf-8")[:900])))
+    attempt("SurfSense", "Saving a new video and adding it, in one command", one_go, needs="youtube" if state().get("youtube") else needs)
 
     def untouched(note):
         now = others()
@@ -616,7 +625,7 @@ def closed() -> None:
         assert told["open"] is False and told["reads"] == "database" and others() == state()["others"], told
         tree = yt2md("surfsense", "tree", "--workspace", mine["id"], "--json").is_code(0).event("tree")[0]
         note(f"looking works: the test workspace has {tree['sources']} sources in {tree['folders']} folders")
-        for command in (["mkdir", "X"], ["workspace", "yt2md test, never made"], ["move", "Course", "--to", "Archive"]):
+        for command in (["mkdir", "X"], ["workspace", mine["name"]], ["move", "Course", "--to", "Archive"]):  # even if it is opened just now, nothing new is made that would stay
             refused = yt2md("surfsense", *command, "--workspace", mine["id"], "--json").is_code(6).event("error")[0]
             assert refused["kind"] == "surfsense_closed"
         note(f"changing does not: {refused['message']}")

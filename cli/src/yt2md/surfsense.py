@@ -284,7 +284,8 @@ def words_of(said: str) -> list[str]:
 
 def search(books: Shelf | Copies, workspace: Workspace, terms: list[str], *, below: str = "", most: int = 20) -> tuple[list[dict], dict[str, int]]:
     """Sources that hold every word, the best first, each with the place where it says so. And for each word, how
-    many sources hold it, so that the next try is no guess."""
+    many sources hold it, so that the next try is no guess. A source where a word is only inside a longer one, as
+    "logic" in "biological", comes last and says so. It is not left out: that would lose hits in many languages."""
     inside = key("/".join(split(below)))
     sources = {s.id: s for s in workspace.sources if not inside or key(s.path) == inside or key(s.path).startswith(inside + "/")}
     hits, found = [], dict.fromkeys(terms, 0)
@@ -298,20 +299,56 @@ def search(books: Shelf | Copies, workspace: Workspace, terms: list[str], *, bel
             found[t] += 1
         if len(here) < len(terms):
             continue
-        times = sum(low.count(t) for t in terms)
-        hits.append({"id": number, "title": source.title, "folder": source.path, "times": times, "in_title": sum(t in title for t in terms), "excerpt": _excerpt(text, low, terms)})
-    hits.sort(key=lambda h: (-h["in_title"], -h["times"], h["id"]))
-    return hits[:most], found
+        said, named = [Places(t, low) for t in terms], [Places(t, title) for t in terms]
+        only = {t: a.longer or b.longer for t, a, b in zip(terms, said, named, strict=True) if not a.words and not b.words}
+        times, in_title, whole = sum(len(a.best) for a in said), sum(bool(b.words) for b in named), sum(a.whole or b.whole for a, b in zip(said, named, strict=True))
+        hits.append(((len(only), -in_title, -whole, -times, number), {"id": number, "title": source.title, "folder": source.path, "times": times, "in_title": in_title,
+                                                                    "inside": only, "excerpt": _excerpt(text, low, [a.best[:50] for a in said])}))
+    return [hit for _, hit in sorted(hits, key=lambda h: h[0])][:most], found
 
 
-def _excerpt(text: str, low: str, terms: list[str]) -> str:
+# Scripts that put no spaces between words: Thai, Lao, Burmese, Khmer, Chinese, Japanese. Any place may begin a word there.
+UNSPACED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\u312f\u3190-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff]")
+
+
+def _part(sign: str) -> bool:
+    """Does it hold a word together? Vowel signs do, as in Hindi, which Python's own \\b does not know."""
+    return (sign.isalnum() or sign in "\u200c\u200d" or unicodedata.category(sign)[0] == "M") and not UNSPACED.match(sign)
+
+
+class Places:
+    """Where a text has a term: as a word or the beginning of one ("gate" in "gates"), or only inside longer ones."""
+
+    def __init__(self, term: str, low: str) -> None:
+        self.words: list[int] = []
+        self.whole, self.longer = False, ""
+        others = []
+        at = low.find(term)
+        while at >= 0:
+            end = at + len(term)
+            if at and _part(low[at - 1]) and _part(term[0]):
+                others.append(at)
+            else:
+                self.words.append(at)
+                self.whole = self.whole or end == len(low) or not (_part(low[end]) and _part(term[-1]))
+            at = low.find(term, end)
+        if others and not self.words:
+            start, end = others[0], others[0] + len(term)
+            while start and _part(low[start - 1]) and others[0] - start < 30:
+                start -= 1
+            while end < len(low) and _part(low[end]) and end - others[0] < 60:
+                end += 1
+            self.longer = low[start:end]
+        self.best = self.words or others
+
+
+def _excerpt(text: str, low: str, places: list[list[int]]) -> str:
     """The stretch of 300 characters that holds the most different words asked for."""
     if len(low) != len(text):  # folding changed the length, so places in one are not places in the other
         text = low
-    places = [m.start() for t in terms for m in list(re.finditer(re.escape(t), low))[:50]]
-    if not places:
+    if not any(places):
         return ""
-    best = max(sorted(places), key=lambda at: sum(t in low[at:at + 240] for t in terms))
+    best = max(sorted(p for some in places for p in some), key=lambda at: sum(any(at <= p < at + 220 for p in some) for some in places))
     start = max(0, best - 60)
     cut = " ".join(text[start:start + 300].split())
     return ("… " if start else "") + cut + (" …" if start + 300 < len(text) else "")
