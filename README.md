@@ -551,7 +551,7 @@ by YouTube, about which nobody can promise anything.
 
 | System | Sure | Why |
 |---|---|---|
-| **Windows 11** | **93%** | All of the tool's tests, and a person's whole path: the install line in Command Prompt, PowerShell and Git Bash, with scripts forbidden as on a new computer, questions, the desktop shortcut, updating, removing, and nothing left behind. On every change, on ARM chips, and on Windows Server 2025 with Intel and AMD chips, also with a full disk and a drive pulled out. On an AMD laptop at home with Windows Defender, an AI assistant tried everything with real videos and the real SurfSense: 33 checks, all passed, with version 0.4.0 |
+| **Windows 11** | **93%** | All of the tool's tests, and a person's whole path: the install line in Command Prompt, PowerShell and Git Bash, with scripts forbidden as on a new computer, questions, the desktop shortcut, updating, removing, and nothing left behind. On every change, on ARM chips, and on Windows Server 2025 with Intel and AMD chips, also with a full disk and a drive pulled out. On an AMD laptop at home with Windows Defender, an AI assistant tried everything with real videos and the real SurfSense: 33 checks with version 0.4.0, and 25 with version 0.6.0, all passed |
 | **Windows 10** | **80%** | The same program, but nobody has tried it there yet. On ARM chips it does not work |
 | **Ubuntu** | **85%** | On 24.04 and 26.04: installing from bash, zsh and fish, updating, removing, and all of the tool's tests. Not yet on a real desktop with SurfSense |
 | **Other Linux** | **70%** | Debian 12 and Fedora 45: installing, and `yt2md doctor`. Linux inside Windows (WSL) and others: not tried. Alpine and other musl systems do not work |
@@ -567,17 +567,17 @@ partly seen:
   automatic captions and the backup tool, on one video each. With version 0.1.0 YouTube refused once, after 6 videos. yt2md waited 10 minutes and saved the rest.
 - **Refused there, twice at the fourth video.** With version 0.3.0, in runs started seconds after each other, and again after 10 minutes. With version 0.4.0,
   although the pauses now also hold from one run to the next: yt2md waited 10 minutes, saved the same video, and all others after it. So it is not
-  the video, and not only the pauses. With version 0.5.0 at the sixth video, and after 10 minutes and one more video again. The reason is not known. Version 0.6.0 was
-  made after that. Expect that a run may wait near its beginning.
-- **Not yet seen:** saving going on after a second refusal, and runs of hundreds of videos.
+  the video, and not only the pauses. With version 0.5.0 at the sixth video, and after 10 minutes and one more video again. The reason is not known.
+- **Not refused with version 0.6.0,** which was made after that and asks as one visitor: 11 videos, and 74 minutes later 22 more, in seven commands one after another,
+  18 to 27 seconds apart. That was one evening on one connection, so it is a good sign and not a promise. Which of its changes helps is not known.
+- **Not yet seen:** version 0.6.0 after a refusal, a guest who comes back after days, and runs of hundreds of videos. Better begin with 30 to 50 in one go.
 - **Not tried:** Smart App Control, and antivirus programs other than Windows Defender. Of one that looks into secure connections, a stand-in was tried.
 
 **With SurfSense.** Everything worked with the installed SurfSense 2.4.0 on Windows 11, with version 0.4.0: finding it, making a workspace and folders,
-adding, moving, renaming, plans, searching and reading. Not yet seen there: saving a new video and adding it in one command. The order of
+adding, moving, renaming, plans, searching and reading. With version 0.6.0 again, and also saving a new video and adding it in one command. The order of
 search results, which is newer, was tested against the real local service of SurfSense 2.4.0, started from its source.
 
-**Version 0.5.0** passed the same test at home: 29 checks, none failed, 4 not seen, because YouTube refused twice. **Newer than that:** version 0.6.0, which asks YouTube as one visitor. It was
-tested as every change is, on temporary Windows computers, with stand-ins for YouTube and SurfSense.
+Besides these tests at home, every change is tested on temporary Windows computers, with stand-ins for YouTube and SurfSense.
 
 On a Windows computer of your own, [`full.ps1`](cli/tests/windows/full.ps1) tries all of this once, with real videos and your SurfSense, in a
 workspace of its own. For testing only: it removes an installed yt2md first, keeping its progress, and at the end itself.
