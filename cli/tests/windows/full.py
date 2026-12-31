@@ -329,14 +329,15 @@ def guest() -> str | None:
 
 
 def test_visit() -> None:
-    """One visit to YouTube as in daily use, and little else: check, save a playlist in one go, and give another link meanwhile."""
+    """One visit to YouTube as in daily use, and little else: check, save a playlist in one go, and give another link meanwhile.
+    Then one more command, which is the first that comes back as a guest whom YouTube knows already."""
     many = int(os.environ.get("YT2MD_TEST_MANY", 12))
 
     def visit(note):
         text = f"My lectures: {NETWORKS} and https://youtu.be/{MATHS}"
         found = yt2md("check", text, "--json").is_code(0, 3)
-        note(f"checked: {[(e['state'], e['kind']) for e in found.event('link')]} in {found.seconds:.0f} s, as guest {guest()}")
-        begun, seen, times = guest(), {}, []
+        note(f"checked: {[(e['state'], e['kind']) for e in found.event('link')]} in {found.seconds:.0f} s")
+        seen, times = {}, []
 
         def watch(event):
             if event.get("event") == "video":
@@ -348,13 +349,23 @@ def test_visit() -> None:
         got = [v for v in done.event("video") if v["result"] == "saved"]
         waits = [w["seconds"] // 60 for w in done.event("wait") if w["reason"] == "youtube_refusing"]
         note(f"{len(got)} videos in {done.seconds / 60:.0f} min, refused {len(waits)} times, waits in minutes: {waits}")
-        note(f"guest before {begun}, after {guest()}, and in the end: {json.dumps({k: v for k, v in yt2md('status', '--json').event('status')[0].items() if k != 'next'})}")
+        note(f"in the end: {json.dumps({k: v for k, v in yt2md('status', '--json').event('status')[0].items() if k != 'next'})}")
         assert seen["joined"][0]["event"] == "joined" and NEW in [v["id"] for v in got], seen
-        assert begun is None or guest() == begun or len(waits) > 1, "it did not stay the same guest"
         assert done.code in (0, 3) and len(list((FILES / "Visit").glob("*.md"))) >= done.event("start")[0]["to_do"] - 1, done.out[-600:]
         for file in (FILES / "Joined").glob("*.md"):
             note(describe(file))
+
+    def again(note):
+        before = guest()
+        done = save(f"https://youtu.be/{LANGUAGES}", "--out", FILES, "--folder", "Again")
+        waits = [w["seconds"] // 60 for w in done.event("wait") if w["reason"] == "youtube_refusing"]
+        note(f"guest before {before}, after {guest()}, refused {len(waits)} times, waits in minutes: {waits}")
+        assert before or not WINDOWS, "nothing was written down about the guest"
+        assert guest() == before or waits, "it did not stay the same guest"
+        done.is_code(0)
+        assert len(list((FILES / "Again").glob("*.md"))) == 1
     attempt("YouTube", f"One visit: {many} videos and more in one go, checked before, joined meanwhile", visit, needs="youtube")
+    attempt("YouTube", "The next command comes back as the same guest", again, needs="youtube")
 
 
 def samples(name: str = "Samples") -> Path:
