@@ -4,7 +4,7 @@ import contextlib
 import difflib
 import os
 import re
-import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,9 +59,9 @@ def pick(item: str, known: list[File]) -> list[File]:
     try:
         path = Path(said).expanduser()
         if path.is_file():
-            return [_known(path, known)]
+            return _known([path], known)
         if path.is_dir():
-            return [_known(p, known) for p in inside(path)]
+            return _known(inside(path), known)
     except OSError:
         pass  # not a path this system could have
     code = said if links.VIDEO_ID.fullmatch(said) else next((f.link.video for f in links.scan(said) if f.link and f.link.video), None)
@@ -73,8 +73,8 @@ def pick(item: str, known: list[File]) -> list[File]:
         raise Problem(2, f'Several files are called "{said}". Use the path or the video\'s code: ' + ", ".join(f.video["id"] for f in found[:5]), "ambiguous")
     if found:
         return found[:1]
-    near = difflib.get_close_matches(wanted, {f.title.casefold(): f for f in newest}, 3, 0.6)
-    near = [f for n in near for f in newest if f.title.casefold() == n][:3]
+    alike = difflib.get_close_matches(wanted, {f.title.casefold(): f for f in newest}, 3, 0.6)
+    near = [f for title in alike for f in newest if f.title.casefold() == title][:3]
     raise Problem(2, f'"{said[:120]}" is no saved file.' + (" Did you mean " + " or ".join(f'"{f.title}" ({f.video["id"]})' for f in near) + "?" if near else "")
                   + ' See what there is with "yt2md files".', "not_found", [("See every saved file", "yt2md files --json")])
 
@@ -105,9 +105,10 @@ def emptied(folders: list[Path]) -> list[Path]:
     return sorted(f for f in empty if not any(other in f.parents for other in empty))
 
 
-def _known(path: Path, known: list[File]) -> File:
-    path = path.absolute()
-    return next((f for f in known if os.path.normcase(f.path) == os.path.normcase(path)), File(path))
+def _known(given: list[Path], known: list[File]) -> list[File]:
+    """These files, with what yt2md knows about them."""
+    by_path = {os.path.normcase(f.path): f for f in reversed(known)}
+    return [by_path.get(os.path.normcase(path)) or File(path) for path in (p.absolute() for p in given)]
 
 
 def subfolder(said: str) -> Path:
@@ -133,7 +134,7 @@ def move(file: File, folder: Path, files: store.Store) -> Path:
     target, extra = folder / name, 2
     while target.exists():
         target, extra = folder / f"{Path(name).stem} ({extra}).md", extra + 1
-    shutil.move(file.path, target)
+    store.carry(file.path, target)
     file.path = target
     if file.run:
         file.record["file"] = _below(target, file.run["folder"])
@@ -157,14 +158,13 @@ def check_folder(folder: Path, target: Path) -> None:
         raise Problem(2, f"{paths.short(target)} is a file.", "name_taken")
 
 
-def move_folder(folder: Path, target: Path, known: list[File], files: store.Store) -> list[tuple[Path, File]]:
+def move_folder(folder: Path, target: Path, known: list[File], files: store.Store) -> Iterator[tuple[Path, File]]:
     """A folder with the folders in it, as far as they hold .md files: other things in there are not yt2md's, and
     stay where they are. A playlist whose folder this is goes on in the new place. Gives (path before, file)."""
-    moved = []
-    for path in sorted(folder.rglob("*.md")):
-        file = _known(path, known)
-        moved.append((path, file))
+    paths_before = sorted(folder.rglob("*.md"))
+    for path, file in zip(paths_before, _known(paths_before, known), strict=True):
         move(file, target / path.parent.relative_to(folder), files)
+        yield path, file
     for run in {id(f.run): f.run for f in known if f.run}.values():
         home = Path(run["folder"])
         if home != folder and folder not in home.parents:
@@ -177,4 +177,3 @@ def move_folder(folder: Path, target: Path, known: list[File], files: store.Stor
     for empty in sorted((p for p in folder.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)) + [folder]:
         with contextlib.suppress(OSError):
             empty.rmdir()  # only when nothing is left in it
-    return moved

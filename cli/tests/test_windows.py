@@ -15,7 +15,7 @@ if os.name != "nt":
 
 from conftest import LINK, PL
 from test_terminal import Program
-from yt2md import paths, system
+from yt2md import paths, store, system
 
 ADMIN = bool(ctypes.windll.shell32.IsUserAnAdmin())
 needs_admin = pytest.mark.skipif(not ADMIN, reason="this check itself needs an administrator")
@@ -61,6 +61,28 @@ def test_a_folder_windows_denies(world, tmp_path):
         assert done.code == 5 and "Cannot save to" in done.out + done.err
     finally:
         subprocess.run(["icacls", denied, "/remove:d", everyone], check=True, capture_output=True)
+
+
+def test_a_file_open_in_another_program_is_not_copied(world, monkeypatch):
+    """It cannot be moved now. Then it stays where it is, and nothing of it is left in the other folder."""
+    monkeypatch.setattr(store, "PATIENCE", 0.2)
+    world.playlist("Lecture 1")
+    world.run(LINK, "--yes")
+    release = held(world.out / "Maths： part 1" / "Lecture 1.md")
+    try:
+        assert world.run("move", "vid00000001", "--to", "Week 1").code == 5 and not list(world.out.rglob("Week 1/*.md"))
+    finally:
+        release()
+    assert world.run("move", "vid00000001", "--to", "Week 1").code == 0 and [p.name for p in world.out.rglob("*.md")] == ["Lecture 1.md"]
+
+
+def test_ctrl_c_while_links_are_checked(tmp_path):
+    """In a real console. Nothing is in the middle there, so it ends at once."""
+    t = Program(tmp_path, "check", " ".join(f"https://youtu.be/vid{n:08}" for n in range(9)), check_delay=20)
+    t.expect("Checking 9 links")
+    begun = time.time()
+    t.interrupt().expect("Stopped.")
+    assert t.end() == 130 and time.time() - begun < 8
 
 
 def test_a_path_too_long_for_windows(world, tmp_path):

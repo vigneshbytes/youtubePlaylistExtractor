@@ -1,0 +1,20 @@
+name: With the newest yt-dlp
+# `yt2md update` always gets the newest yt-dlp. This finds out before the people who update whether yt2md works with it.
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: pipx install uv==0.14.0
+      - run: uv lock --upgrade
+      - run: uv run --python 3.13 pytest -q

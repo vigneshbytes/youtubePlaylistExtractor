@@ -1,5 +1,8 @@
+import errno
 import json
+import os
 import re
+import signal
 import time
 from pathlib import Path
 
@@ -260,6 +263,12 @@ def test_stops_when_youtube_changed_something(world):
     assert "Lecture 0.md" in world.files()
 
 
+def test_stops_also_when_the_links_were_given_one_by_one(world):
+    world.playlist(*[f"BROKEN {n}" for n in range(1, 12)])
+    done = world.run(" ".join(f"https://youtu.be/vid{n:08}" for n in range(1, 12)), *NOW)
+    assert done.code == 1 and len(world.fetched()) == 5 and done.event("end")[-1]["next"][0]["run"] == "yt2md update"
+
+
 def test_disk_problem_stops_and_loses_nothing(world, monkeypatch):
     world.playlist(*[f"Lecture {n}" for n in range(1, 8)])
     real = store.write_file
@@ -398,7 +407,7 @@ def test_several_links_and_the_worst_result(world):
 
 @pytest.mark.parametrize("args, code, says", [
     (["https://vimeo.com/1"], 2, "not a YouTube link"), ([], 2, "Give a link"), ([LINK, "--limit", "0"], 2, "from 1"),
-    ([LINK, "--limit", "0"], 2, "from 1"), (["resume", "r99"], 2, 'no run "r99"'), (["status", "x"], 2, "nothing after it"),
+    ([LINK, "--limit", "0"], 2, "from 1"), (["resume", "r99"], 2, 'no run "r99"'), (["status", "x"], 2, 'no run "x"'), (["guide", "x"], 2, "nothing after it"),
     (["rebuild"], 2, "Say which folder"), (["update"], 5, "not set up by the yt2md installer"), (["uninstall", "--yes"], 5, "not set up by"),
 ])
 def test_wrong_use_says_what_to_do(world, args, code, says):
@@ -498,7 +507,116 @@ def test_status(world):
     world.run(LINK, *NOW, "--limit", "1")
     line = world.run("status").out
     assert line.startswith("r1") and "1 of 2" in line and "1 left" in line
-    assert world.run("status", "--json").events[0] == {"event": "now", "doing": None} and world.run("status", "--json").event("run")[0]["left"] == 1
+    seen = world.run("status", "--json")
+    assert seen.events[0] == {"event": "now", "doing": None} and seen.event("run")[0]["left"] == 1
+    assert seen.events[-1] == {"event": "status", "runs": 1, "unfinished": 1, "next": [{"why": "Continue", "run": "yt2md resume r1"}]}
+
+
+def test_status_of_one_playlist_or_the_newest(world):
+    """Somebody who saved hundreds of single videos does not want all of them again each time."""
+    for n in range(1, 5):
+        world.run(f"https://youtu.be/vid{n:08}", *NOW)
+    assert [r["run"] for r in world.run("status", "--json").event("run")] == ["r4", "r3", "r2", "r1"]
+    newest = world.run("status", "--limit", "1", "--json")
+    assert [r["run"] for r in newest.event("run")] == ["r4"] and newest.event("status")[0]["runs"] == 4
+    assert "and 3 more" in world.run("status", "--limit", "1").out
+    assert [r["run"] for r in world.run("status", "R2", "r3", "--json").event("run")] == ["r2", "r3"]
+    other = store.Store(world.home)
+    other.lock()
+    other.live({"run": "r4", "doing": "reading details"})
+    try:
+        said = world.run("status", "--limit", "1", "--json")
+        assert said.events[0]["doing"] == "reading details" and said.events[-1]["next"][0]["run"] == "yt2md status --limit 1"
+    finally:
+        other.unlock()
+
+
+def test_status_says_how_long_youtube_is_left_alone(world, monkeypatch):
+    monkeypatch.setattr(engine, "REFUSED_WAITS", (600, 1800, 3600))
+    store.Store(world.home).note_manners(until=time.time() + 1200)
+    assert 1190 < world.run("status", "--json").events[0]["rest_left"] <= 1200
+    assert "another 20 min" in world.run("status").out
+
+
+def test_all_links_of_a_command_share_one_session(world, monkeypatch):
+    """As when yt-dlp is given several links. A new visitor for every link is what looks odd."""
+    made, init = [], world.youtube.__init__
+    monkeypatch.setattr(world.youtube, "__init__", lambda self, *a, **k: (made.append(self), init(self, *a, **k))[1])
+    world.playlist("Lecture 1", "Lecture 2")
+    assert world.run(f"{LINK} https://youtu.be/vid00000003 https://youtu.be/vid00000004", *NOW).code == 0
+    assert len(made) == 1 and world.youtube.calls.count(("renew", None)) == 1  # closed once, at the end
+    world.run(LINK, *NOW, "--lang", "hi")
+    assert "Hindi" in world.read("Lecture 1 (2).md")
+
+
+def test_nothing_to_continue_is_an_answer_too(world):
+    assert world.run("resume", "--json").event("nothing_to_do")
+
+
+def test_an_open_file_is_moved_whole_or_not_at_all(world, tmp_path, monkeypatch):
+    """A plain move makes a copy when Windows refuses, and leaves it behind."""
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    monkeypatch.setattr(store, "PATIENCE", 0)
+    rename, unlink = os.rename, os.unlink
+
+    def open_elsewhere(old, *_, **__):
+        raise PermissionError(13, "in use", str(old))
+    monkeypatch.setattr(os, "rename", open_elsewhere)
+    done = world.run("move", "vid00000001", "--to", "Week 1", "--json")
+    assert done.code == 5 and done.event("error")[0]["changed"] == 0 and not list(world.out.rglob("Week 1/*.md")) and "Lecture 1.md" in world.files()
+
+    def other_drive(old, new):
+        raise OSError(errno.EXDEV, "another drive")
+    monkeypatch.setattr(os, "rename", other_drive)
+    monkeypatch.setattr(os, "unlink", lambda path, **more: open_elsewhere(path) if str(path).endswith("Maths： part 1/Lecture 1.md".replace("/", os.sep)) else unlink(path, **more))
+    assert world.run("move", "vid00000001", "--to", "Week 1").code == 5 and not list(world.out.rglob("Week 1/*.md")) and "Lecture 1.md" in world.files()
+    monkeypatch.setattr(os, "unlink", unlink)
+    assert world.run("move", "vid00000001", "--to", "Week 1").code == 0 and [p.name for p in world.out.rglob("Week 1/*.md")] == ["Lecture 1.md"]
+    monkeypatch.setattr(os, "rename", rename)
+    assert world.run("move", "vid00000001", "--to", "Week 2").code == 0 and "Lecture 1.md" not in world.files()
+
+
+def test_ctrl_c_between_two_files(world, monkeypatch):
+    """Moving stops where every file is known to be, and says how far it came."""
+    from yt2md import saved
+    world.playlist(*[f"Lecture {n}" for n in range(1, 7)])
+    world.run(LINK, *NOW)
+    move, moved = saved.move, []
+
+    def pressed(file, folder, files):
+        moved.append(file)
+        if len(moved) == 2:
+            signal.raise_signal(signal.SIGINT)
+        return move(file, folder, files)
+    monkeypatch.setattr(saved, "move", pressed)
+    done = world.run("move", *[f"vid{n:08}" for n in range(1, 7)], "--to", "Week 1", "--json")
+    error = done.event("error")[0]
+    assert done.code == 130 and (error["kind"], error["changed"]) == ("stopped", 2) and "2 files were moved" in error["message"]
+    monkeypatch.setattr(saved, "move", move)
+    assert {Path(f["file"]).name: Path(f["folder"]).name for f in world.run("files", "--json").event("file")} == {
+        f"Lecture {n}.md": "Week 1" if n < 3 else "Maths： part 1" for n in range(1, 7)}
+
+
+def test_a_rebuild_that_stops_halfway_goes_on_the_next_time(world, monkeypatch):
+    """What it wrote before it stopped must not look as if a person had edited it."""
+    from yt2md import render
+    world.playlist("Lecture 1", "Lecture 2", "Lecture 3")
+    world.run(LINK, *NOW)
+    folder, details = str(world.out / "Maths： part 1"), render.details
+    monkeypatch.setattr(render, "details", lambda raw: [*details(raw), "- New: yes"])
+    write = store.write_file
+
+    def full(path, content):
+        if path.name == "Lecture 3.md":
+            raise OSError(28, "No space left on device")
+        write(path, content)
+    monkeypatch.setattr(store, "write_file", full)
+    assert world.run("rebuild", folder, "--yes").code == 5
+    monkeypatch.setattr(store, "write_file", write)
+    monkeypatch.setattr(render, "details", lambda raw: [*details(raw), "- New: very"])
+    done = world.run("rebuild", folder, "--yes", "--json").event("rebuild")[0]
+    assert (done["written"], done["kept"]) == (3, 0) and all("- New: very" in world.read(name) for name in world.files())
 
 
 def test_the_language_is_remembered_by_resume(world):
@@ -545,6 +663,19 @@ def test_the_log_names_no_one():
     from yt2md.cli import Private
     line = Private("%(message)s").format(logging.LogRecord("x", 10, "", 1, f"{Path.home()}/a https://x/?ip=1.2.3.4&b=1", (), None))
     assert line == "~/a https://x/?ip=...&b=1"
+
+
+def test_the_log_names_no_one_on_windows(monkeypatch):
+    """There, one folder is written in many ways: Python doubles every \\ in its error messages."""
+    import logging
+    from pathlib import PureWindowsPath
+
+    from yt2md.cli import Private
+    home = PureWindowsPath(r"C:\Users\Vera Name")
+    monkeypatch.setattr(cli, "Path", type("P", (), {"home": staticmethod(lambda: home)}))
+    for said in (str(home / "a.md"), str(PermissionError(13, "denied", str(home / "a.md"))), "c:/users/vera name/a.md", repr(str(home / "a.md"))):
+        line = Private("%(message)s").format(logging.LogRecord("x", 10, "", 1, said, (), None))
+        assert "vera" not in line.lower() and "~" in line and "a.md" in line, line
 
 
 def test_same_failure_is_recognised_across_videos():

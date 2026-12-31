@@ -5,18 +5,18 @@ import random
 import re
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
-from yt2md import paths, render, store, text
+from yt2md import net, paths, render, store, text
 from yt2md.youtube import Blocked, NetworkProblem, Unavailable
 
 log = logging.getLogger("yt2md")
 
 # Exit codes, as the README lists them.
-OK, BROKEN, BAD_INPUT, INCOMPLETE, BLOCKED, COMPUTER, STOPPED = 0, 1, 2, 3, 4, 5, 130
+OK, BROKEN, INCOMPLETE, BLOCKED, COMPUTER, STOPPED = 0, 1, 3, 4, 5, 130
 
 SECONDS_PER_VIDEO = 25  # until there are real ones to go by
 # yt-dlp repeats failed requests itself, but gives up at once when YouTube asks for proof of not being
@@ -41,29 +41,57 @@ class StorageProblem(Exception):
 
 
 class Stop:
-    """Ctrl+C once finishes the current video, twice stops at once."""
+    """What Ctrl+C does: it stops at once, except in a part that must not be left in the middle. Such a part looks
+    at `pressed` where it can stop. While videos are saved, once finishes the current one, twice stops at once."""
 
     def __init__(self) -> None:
         self.pressed = 0
+        self._careful = False
 
     def __call__(self, *_) -> None:
         self.pressed += 1
+        if not self._careful:
+            raise KeyboardInterrupt
+
+    def now(self, *_) -> None:
+        """The computer, or whatever started yt2md, wants it to end."""
+        self.pressed += 1
+        self()
+
+    @contextmanager
+    def careful(self) -> Iterator["Stop"]:
+        before, self._careful = self._careful, True
+        try:
+            yield self
+        finally:
+            self._careful = before
+
+    def here(self) -> None:
+        """In a careful part: this is a good place."""
+        if self.pressed:
+            raise Interrupted
 
 
 def online() -> bool:
     try:
-        urllib.request.urlopen("https://www.youtube.com/generate_204", timeout=10).close()
-    except urllib.error.HTTPError:
-        return True  # an answer is an answer
-    except (OSError, ValueError):
-        return False
+        net.get("https://www.youtube.com/generate_204", 10)
+    except (OSError, ValueError) as error:
+        return hasattr(error, "code")  # an answer is an answer
     return True
 
 
+def resting(files: store.Store) -> float:
+    """How many seconds YouTube is still left alone after a refusal."""
+    left = files.manners().get("until", 0) - time.time()
+    return left if 0 < left <= max(REST, *REFUSED_WAITS) else 0  # more than that, and the computer's clock was changed
+
+
 class Engine:
-    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, lang: str | None = None) -> None:
+    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, lang: str | None = None, failures: deque[str | None] | None = None) -> None:
+        """`failures` are those of the last videos, also of the links before this one."""
         self.store, self.youtube, self.ui, self.stop = files, youtube, ui, stop
         self.lang = lang
+        self.failures = deque(maxlen=SAME_FAILURES) if failures is None else failures
         before = files.manners()
         self.slower = min(SLOWEST, max(1, before.get("slower", 1))) if 0 <= time.time() - before.get("refused", 0) < SLOW_FOR else 1
         self.run: dict | None = None
@@ -75,8 +103,7 @@ class Engine:
 
     def rest(self) -> None:
         """Knocking again and again is what would make YouTube refuse for longer."""
-        left = self.store.manners().get("until", 0) - time.time()
-        if 0 < left <= max(REST, *REFUSED_WAITS):  # more than that, and the computer's clock was changed
+        if left := resting(self.store):
             self.ui.say(f"YouTube refused a short while ago. Resting {max(1, round(left / 60))} min before asking anything. Ctrl+C stops.")
             self.pause(left, "youtube_refusing")
 
@@ -165,10 +192,12 @@ class Engine:
 
     # --- one video ---
 
-    def fetch(self, video: dict) -> dict:
+    def known(self, video: dict) -> dict | None:
+        """What YouTube said about it before, when that will do."""
         saved = self.store.load_raw(video["id"])
-        if saved and saved.get("lang") == self.lang:
-            return saved
+        return saved if saved and saved.get("lang") == self.lang else None
+
+    def fetch(self, video: dict) -> dict:
         self.doing(video, "reading details")
         raw = self.call(self.youtube.details, video["id"])
         video["title"] = raw["title"] or video.get("title")
@@ -237,6 +266,10 @@ class Engine:
 
     def work(self, run: dict, queue: list[dict]) -> int:
         """Fetches the queue. Returns an exit code; progress is saved whatever happens."""
+        with self.stop.careful():
+            return self._work(run, queue)
+
+    def _work(self, run: dict, queue: list[dict]) -> int:
         shared = text.SharedLines(run.get("shared") or [])
         for video in run["videos"].values():
             if video["status"] in (store.SAVED, store.FETCHED) and (raw := self.store.load_raw(video["id"])):
@@ -246,7 +279,7 @@ class Engine:
 
         pace = self.pace = Pace(len(queue))
         self.run = run
-        code, missing, stuck, failures, refused, asked = OK, 0, False, deque(maxlen=SAME_FAILURES), 0, False
+        code, missing, stuck, refused, asked = OK, 0, False, 0, False
         self.ui.begin(run, len(queue), pace)
         try:
             self.rest()
@@ -255,18 +288,18 @@ class Engine:
                 if self.stop.pressed:
                     raise Interrupted
                 video = queue[i]
-                saved = self.store.load_raw(video["id"])
-                fetched_before = saved is not None and saved.get("lang") == self.lang
+                raw = self.known(video)
+                fetched_before = raw is not None
                 if not fetched_before and not asked:
                     asked = True
                     self.keep_distance(video)
                 pace.start()
                 result, reason = store.FAILED, None
                 try:
-                    try:
-                        raw = self.fetch(video)
-                    finally:
-                        if not fetched_before:
+                    if raw is None:
+                        try:
+                            raw = self.fetch(video)
+                        finally:
                             self.store.note_manners(last=time.time())
                     result = store.FETCHED
                     refused = 0
@@ -316,8 +349,8 @@ class Engine:
                     break
                 self.ui.video(video)
 
-                failures.append(signature(self.last_problem) if result == store.FAILED and reason == "unknown" else None)
-                if len(failures) == SAME_FAILURES and None not in failures and len(set(failures)) == 1:
+                self.failures.append(signature(self.last_problem) if result == store.FAILED and reason == "unknown" else None)
+                if len(self.failures) == SAME_FAILURES and None not in self.failures and len(set(self.failures)) == 1:
                     code = BROKEN
                     break
                 if i < len(queue) and not fetched_before:

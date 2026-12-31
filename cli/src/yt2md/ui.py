@@ -5,9 +5,10 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from yt2md import paths, render, store
-from yt2md.problems import Problem
+from yt2md.problems import Problem, Steps
 
 ISSUES = "https://github.com/vigneshbytes/youtubePlaylistExtractor/issues"
 WAITS = {"youtube_refusing": "YouTube asked us to slow down. Trying again in", "no_internet": "Waiting for the internet, at most"}
@@ -51,7 +52,7 @@ class Plain:
 
     def __init__(self, *, interactive: bool = False) -> None:
         self.interactive = interactive
-        self.pace = None
+        self.pace: Any = None  # engine.Pace, once a run begins
         self.to_do = 0
         self.last_sign = 0.0
         self.foreign = False  # whether letters outside of ASCII were shown
@@ -63,17 +64,20 @@ class Plain:
     def say(self, line: str = "") -> None:
         self.print(line)
 
+    def emit(self, event: str, **fields) -> None:
+        """For programs only: see Json."""
+
     def tell(self, event: str, line: str, **fields) -> None:
         """One finding: the line for a person, the fields for a program."""
         self.print(line)
 
-    def done(self, event: str, line: str = "", *, next: list[tuple[str, str | None]] = (), **fields) -> None:
+    def done(self, event: str, line: str = "", *, next: Steps = (), **fields) -> None:
         """The end of a command, and what can be done now: (why, command) pairs."""
         if line:
             self.print(line)
         self.steps(next)
 
-    def steps(self, steps: list[tuple[str, str | None]]) -> None:
+    def steps(self, steps: Steps) -> None:
         for i, (why, command) in enumerate(steps):
             self.print(f"  {'Next:' if i == 0 else '     '} {why}{': ' + command if command else '.'}")
 
@@ -202,11 +206,11 @@ def report(run: dict, code: int, tried: list[dict], problem: str, seconds: float
     return [*lines, ""]
 
 
-def next_steps(run: dict, code: int) -> list[tuple[str, str | None]]:
+def next_steps(run: dict, code: int) -> Steps:
     left = store.counts(run)["left"]
     failed = any(v["status"] == store.FAILED for v in unsaved(run))
     good = any(v["status"] == store.SAVED for v in run["videos"].values())
-    steps = []
+    steps: list[tuple[str, str | None]] = []
     if code == 4:
         steps.append(("Try again in a few hours", "yt2md resume"))
     elif code == 1:
@@ -229,9 +233,9 @@ class Live(Plain):
         self.console = Console(highlight=False)
         fancy = not self.console.legacy_windows and "utf" in (self.console.encoding or "").lower()
         self.signs = {"good": "✓", "backup": "!", "skip": "–", "bad": "✗"} if fancy else Plain.signs
-        self.live = None
+        self.live: Any = None
         self.current = ""
-        self.wait_until = None
+        self.wait_until: float | None = None
 
     def print(self, line: str = "", style: str | None = None) -> None:
         self.console.print(line, style=style, markup=False, emoji=False, soft_wrap=not self.live)
@@ -315,7 +319,7 @@ class Json(Plain):
     def tell(self, event: str, line: str, **fields) -> None:
         self.emit(event, **fields)
 
-    def done(self, event: str, line: str = "", *, next: list[tuple[str, str | None]] = (), **fields) -> None:
+    def done(self, event: str, line: str = "", *, next: Steps = (), **fields) -> None:
         self.emit(event, **fields, next=_steps(next))
 
     def emit(self, event: str, **fields) -> None:
@@ -352,7 +356,7 @@ class Json(Plain):
         self.emit("error", code=problem.code, kind=problem.kind, message=str(problem), **problem.more, next=_steps(problem.next))
 
 
-def _steps(steps: list[tuple[str, str | None]]) -> list[dict]:
+def _steps(steps: Steps) -> list[dict]:
     return [{"why": why, "run": command} for why, command in steps]
 
 

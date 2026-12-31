@@ -1,6 +1,6 @@
 [project]
 name = "yt2md"
-version = "0.4.1"
+version = "0.5.0"
 description = "Save a YouTube playlist as clean Markdown files, ready for SurfSense and other AI apps"
 readme = "README.md"
 license = "MIT"
@@ -26,3 +26,24 @@ packages = ["src/yt2md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 240
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "SIM", "C4", "PIE", "PERF", "S"]
+# S: this program starts other programs, builds one fixed query, and its random pauses need no cryptography.
+ignore = ["B904", "S310", "S311", "S603", "S606", "S607", "S608", "SIM108", "SIM115", "UP012"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B", "S", "SIM", "PERF", "PIE", "C4", "I001", "E402", "E501", "W291", "UP031"]
+
+[tool.mypy]
+# For Windows, whatever it runs on: those parts are the ones nobody sees fail on another computer.
+platform = "win32"
+files = ["src"]
+check_untyped_defs = true
+ignore_missing_imports = true
+strict_optional = false
+disable_error_code = ["method-assign"]

@@ -20,7 +20,7 @@ def formats(name, *, translated=False):
 
 @pytest.mark.parametrize("message, kind", [
     ("[youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser", "blocked"),
-    ("Unable to download API page: HTTP Error 429: Too Many Requests", "blocked"),
+    ("Unable to download API page: HTTP Error 429: Too Many Requests", "blocked"), ("All player responses are invalid. Your IP is likely being blocked by Youtube", "blocked"),
     ("This content isn't available, try again later. Your account has been rate-limited by YouTube", "blocked"),
     ("Sign in to confirm your age. This video may be inappropriate for some users.", "age_restricted"),
     ("Join this channel to get access to members-only content like this video", "members_only"),
@@ -164,6 +164,38 @@ def test_empty_captions_are_a_failure_not_an_empty_file(ytdlp):
     assert ytdlp["youtube"].captions(track)["cues"] == [[5, 15, "नमस्ते"]]
 
 
+def test_a_certificate_only_the_computer_knows(ytdlp, monkeypatch):
+    """Where an antivirus or a company looks into secure connections. A browser accepts it, and yt-dlp when it is told to."""
+    seen, extract = [], yt_dlp.YoutubeDL.extract_info
+
+    def answer(self, url, **more):
+        seen.append(self.options.get("compat_opts"))
+        if not seen[-1]:
+            self.options["logger"].warning("Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate")
+            raise yt_dlp.utils.DownloadError("ERROR: [youtube] x: Failed to extract any player response")
+        return extract(self, url, **more)
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", answer)
+    ytdlp["info"] = dict(INFO)
+    assert ytdlp["youtube"].details(VIDEO)["title"] == "W1_L0" and seen == [set(), {"no-certifi"}]
+    ytdlp["youtube"].renew()
+    assert ytdlp["youtube"].details(VIDEO) and seen == [set(), {"no-certifi"}, {"no-certifi"}]  # it is remembered
+    ytdlp["error"] = "certificate verify failed: the clock of this computer is wrong"
+    with pytest.raises(NetworkProblem):
+        ytdlp["youtube"].details(VIDEO)
+    assert len(seen) == 4
+
+
+def test_a_ytdlp_that_has_renamed_its_preset(monkeypatch):
+    """`yt2md update` always gets the newest yt-dlp, which may be newer than anything tested here."""
+    real = dict(youtube._preset())
+    assert {k: real[k] for k in youtube._PAUSES} == youtube._PAUSES
+    for changed in (lambda _: (_ for _ in ()).throw(SystemExit(2)), lambda _: type("Told", (), {"ydl_opts": {}})):
+        youtube._preset.cache_clear()
+        monkeypatch.setattr(yt_dlp, "parse_options", changed)
+        assert YouTube(Path("x")).pause() == (10, 20)
+    youtube._preset.cache_clear()
+
+
 def test_playlist(ytdlp):
     ytdlp["info"] = {"_type": "playlist", "title": "Maths", "uploader": "IIT", "playlist_count": 4, "entries": [
         {"id": VIDEO, "title": "One"}, {"id": "aaaaaaaaaaa", "title": "[Private video]"}, {"id": "bbbbbbbbbbb", "title": "[Deleted video]"}, None]}
@@ -246,6 +278,25 @@ def test_only_three_requests_for_a_video_and_none_for_its_files(tmp_path, monkey
     assert asked == ["/watch", "/youtubei/v1/player", "/api/timedtext"] * 2
     assert slept.count(5.0) == 2 and 0.75 in slept  # yt-dlp's own pauses
     assert not list(tmp_path.rglob("captions*"))
+
+
+@pytest.mark.parametrize("status, expected", [(None, NetworkProblem), (429, Blocked), (503, NetworkProblem)])
+def test_the_real_ytdlp_tells_what_went_wrong(tmp_path, monkeypatch, status, expected):
+    """Not a stand-in for it: whether it raises its errors, or only writes them down, is one of its settings."""
+    from yt_dlp.networking.common import Response
+    from yt_dlp.networking.exceptions import HTTPError, TransportError
+
+    def urlopen(self, request):
+        if not status:
+            raise TransportError("[Errno 11001] getaddrinfo failed")
+        raise HTTPError(Response(io.BytesIO(b""), request if isinstance(request, str) else request.url, {}, status=status, reason="No"))
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    y = YouTube(tmp_path)
+    for ask in (lambda: y.details(VIDEO), lambda: y.playlist("PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab"),
+                lambda: y.captions({"url": "https://www.youtube.com/api/timedtext?v=x&fmt=json3", "kind": "person", "language": "English"})):
+        with pytest.raises(expected):
+            ask()
 
 
 def test_the_settings_are_ytdlps_own():

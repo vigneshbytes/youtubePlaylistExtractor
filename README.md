@@ -113,7 +113,7 @@ wget -qO- https://vigneshbytes.github.io/youtubePlaylistExtractor/install.sh | s
   Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two
 
   ✓ Windows 11, AMD64, 8 cores, 16 GB memory, 120 GB free
-  ✓ yt2md 0.4.1 on Python 3.13.18
+  ✓ yt2md 0.5.0 on Python 3.13.18
   ✓ yt-dlp                  2026.12.12
   ✓ youtube-transcript-api  1.2.6
   ✓ Rich                    15.0.0

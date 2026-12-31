@@ -1,6 +1,7 @@
 """The Markdown files. The order puts what matters most first; empty parts are left out."""
 
 import re
+from collections.abc import Set
 
 from yt2md import text
 
@@ -23,7 +24,7 @@ def video_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
-def video_file(raw: dict, *, shared: set[str] = frozenset()) -> str:
+def video_file(raw: dict, *, shared: Set[str] = frozenset()) -> str:
     title = text.heading(raw.get("title")) or raw["id"]
     channel = text.one_line(raw.get("channel"))
     context = f"A YouTube video{f' by {channel}' if channel else ''}."
@@ -41,7 +42,7 @@ def video_file(raw: dict, *, shared: set[str] = frozenset()) -> str:
 
 def usable_chapters(chapters: list[dict] | None) -> list[dict]:
     """Real names only. yt-dlp invents '<Untitled Chapter 1>' for a missing first one."""
-    result = []
+    result: list[dict] = []
     for chapter in chapters or []:
         name = text.heading(text._LINE_TIME.sub("", text.heading(chapter.get("title"))))
         if re.fullmatch(r"<Untitled Chapter \d+>", name) or not re.search(r"\w", name):

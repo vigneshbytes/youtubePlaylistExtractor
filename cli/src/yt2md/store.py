@@ -1,13 +1,17 @@
 """Progress and raw data on disk. Every write is complete or not there at all."""
 
 import contextlib
+import errno
 import glob
 import hashlib
 import json
 import os
 import re
+import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import IO
 
 WAITING, FETCHED, SAVED = "waiting", "fetched", "saved"
 SKIPPED, LISTED, LATER, FAILED = "skipped", "listed", "later", "failed"
@@ -27,22 +31,38 @@ def write_file(path: Path, content: str) -> None:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
-        replace(temporary, path)
+        patiently(os.replace, temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
 
-def replace(old: Path, new: Path) -> None:
+def patiently(change: Callable, *files: Path) -> None:
     """Windows refuses for as long as another program reads the file, such as `yt2md status` in another window.
     Reading takes a moment, so it is tried often: whoever waits longer each time can miss every gap."""
     end = time.monotonic() + PATIENCE
     while True:
         try:
-            return os.replace(old, new)
+            return change(*files)
         except PermissionError:
             if os.name != "nt" or time.monotonic() >= end:
                 raise
             time.sleep(0.01)
+
+
+def carry(old: Path, new: Path) -> None:
+    """A file to another place: whole, or not at all. A plain move makes a copy when it is refused, and leaves it
+    behind when the file is open in another program and cannot be deleted."""
+    try:
+        return patiently(os.rename, old, new)
+    except OSError as error:
+        if error.errno != errno.EXDEV:  # another drive: there it does take a copy
+            raise
+    try:
+        shutil.copy2(old, new)
+        patiently(os.unlink, old)
+    except OSError:
+        new.unlink(missing_ok=True)
+        raise
 
 
 def fingerprint(content: str) -> str:
@@ -58,7 +78,7 @@ class Store:
         self.home = home
         self.runs = home / "runs"
         self.raw = home / "raw"
-        self._lock = None
+        self._lock: IO | None = None
 
     def prepare(self) -> None:
         for folder in (self.runs, self.raw):
@@ -88,7 +108,7 @@ class Store:
                 msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)  # type: ignore[attr-defined]
         except OSError:
             file.close()
             raise Busy from None
@@ -179,7 +199,7 @@ class Store:
         run["updated"] = time.time()
         path = self._path(run["kind"], run["id"])
         if path.exists():
-            replace(path, path.with_name(path.name + ".bak"))
+            patiently(os.replace, path, path.with_name(path.name + ".bak"))
         write_file(path, json.dumps(run, ensure_ascii=False, indent=1))
 
     # --- what YouTube returned ---

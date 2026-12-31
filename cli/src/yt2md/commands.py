@@ -1,17 +1,20 @@
 """The commands around the files: checking links, folders, and remembering."""
 
 import json
+import sqlite3
 import sys
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 from yt2md import check, links, memory, paths, saved, surfsense, text
+from yt2md.engine import Interrupted
 from yt2md.problems import Problem
 from yt2md.sources import WHERE, SourceCommands
 
 
 class Commands(SourceCommands):
-    """Part of the program in cli.py, which brings args, ui, home, store and memory."""
+    """Part of the program in cli.py."""
 
     # --- links ---
 
@@ -30,6 +33,8 @@ class Commands(SourceCommands):
         found = links.scan(self.given(rest))
         if not found:
             raise Problem(2, f"There is no link in that text. A link looks like {links.EXAMPLE}", "no_links")
+        if len(found) > 1 and not self.args.offline:
+            self.ui.say(f"Checking {len(found)} links...")
         verdicts = []
         for v in check.check(found, online=not self.args.offline):
             verdicts.append(v)
@@ -59,7 +64,10 @@ class Commands(SourceCommands):
             self.ui.tell("file", f"{(f.video or {}).get('id', '-'):<12} {paths.short(f.path)}" + (f"   (in SurfSense: {held['folder'] or 'Library'})" if held else ""),
                          video=(f.video or {}).get("id"), title=f.title, language=(f.record or {}).get("language"), file=str(f.path), folder=str(f.path.parent),
                          run=(f.run or {}).get("run"), surfsense=held)
-        self.ui.done("files", f"\n{len(chosen)} files.", count=len(chosen), next=[("File some in a folder", f"yt2md move ITEM ITEM {WHERE}"), ("Put some into SurfSense", f"yt2md surfsense add ITEM ITEM {WHERE}")] if chosen else [("Save something", f'yt2md "{links.EXAMPLE}"')])
+        steps: list[tuple[str, str | None]] = [("Save something", f'yt2md "{links.EXAMPLE}"')]
+        if chosen:
+            steps = [("File some in a folder", f"yt2md move ITEM ITEM {WHERE}"), ("Put some into SurfSense", f"yt2md surfsense add ITEM ITEM {WHERE}")]
+        self.ui.done("files", f"\n{len(chosen)} files.", count=len(chosen), next=steps)
         return 0
 
     def _in_surfsense(self):
@@ -68,7 +76,7 @@ class Commands(SourceCommands):
             books = surfsense.shelf(surfsense.locate(self.memory.get(memory.SURFSENSE)))
             spaces = [books.workspace(w.id, w.name) for w in books.workspaces()]
             books.close()
-        except Problem:
+        except (Problem, sqlite3.Error):
             spaces = []
         held = {s.digest: {"workspace": w.id, "folder": s.path, "source": s.id} for w in spaces for s in w.sources if s.digest}
 
@@ -119,7 +127,9 @@ class Commands(SourceCommands):
 
     def _file_away(self, plan: dict[str, list[str]]) -> int:
         """Everything is looked up first, so a mistake in the plan changes nothing."""
-        known, files, folders, wrong = saved.everything(self.store), [], [], []
+        known, wrong = saved.everything(self.store), []
+        files: list[tuple[saved.File | None, Path]] = []
+        folders: list[tuple[Path, Path]] = []
         for to, items in plan.items():
             given = self.memory.folder(to) if saved.is_full_path(to) or self.memory.named(to) is not None else None
             try:
@@ -157,26 +167,30 @@ class Commands(SourceCommands):
             self.ui.tell("file", f"{paths.short(f.path)}" + ("" if f.path != before else "   (was there already)"), video=(f.video or {}).get("id"), title=f.title,
                          file=str(f.path), folder=str(f.path.parent), was=str(before), result="moved" if f.path != before else "already_there")
         try:
-            for f, folder in files:
-                now = f.path if f else folder
-                if not f:
-                    folder.mkdir(parents=True, exist_ok=True)
-                    self.ui.tell("folder", f"{paths.short(folder)}   (made)", path=str(folder))
-                    continue
-                before = f.path
-                saved.move(f, folder, self.store)
-                tell(f, before)
-            for folder, target in folders:
-                now = folder
-                for before, f in saved.move_folder(folder, target, known, self.store):
+            with self.stop.careful():
+                for f, folder in files:
+                    self.stop.here()
+                    now = f.path if f else folder
+                    if not f:
+                        folder.mkdir(parents=True, exist_ok=True)
+                        self.ui.tell("folder", f"{paths.short(folder)}   (made)", path=str(folder))
+                        continue
+                    before = f.path
+                    saved.move(f, folder, self.store)
                     tell(f, before)
-                self.ui.tell("folder", f"{paths.short(target)}/" + (f"   ({paths.short(folder)} still holds other files)" if folder.exists() else ""),
-                             path=str(target), was=str(folder), result="renamed" if renamed else "moved", other_files_stayed=folder.exists())
-        except OSError as error:
-            raise Problem(5, f"{paths.short(now)} cannot be moved: {error.strerror or error}. {moved} files were moved before it.", "file",
+                for folder, target in folders:
+                    now = folder
+                    for before, f in saved.move_folder(folder, target, known, self.store):
+                        tell(f, before)
+                        self.stop.here()
+                    self.ui.tell("folder", f"{paths.short(target)}/" + (f"   ({paths.short(folder)} still holds other files)" if folder.exists() else ""),
+                                 path=str(target), was=str(folder), result="renamed" if renamed else "moved", other_files_stayed=folder.exists())
+        except (OSError, Interrupted) as error:
+            why = f"{paths.short(now)} cannot be moved: {error.strerror or error}." if isinstance(error, OSError) else "Stopped."
+            raise Problem(5 if isinstance(error, OSError) else 130, f"{why} {moved} files were moved before that.", "file" if isinstance(error, OSError) else None,
                           [("See where every file is now", "yt2md files --json")], changed=moved) from None
         empty = saved.emptied(list(left)) if moved else []
-        steps = [(f"Nothing is left in {', '.join(map(paths.short, empty[:10]))}. yt2md does not delete the folder: the person can" if len(empty) == 1 else
+        steps: list[tuple[str, str | None]] = [(f"Nothing is left in {', '.join(map(paths.short, empty[:10]))}. yt2md does not delete the folder: the person can" if len(empty) == 1 else
                   f"Nothing is left in these folders: {', '.join(map(paths.short, empty[:10]))}. yt2md does not delete them: the person can", None)] if empty else []
         steps.append(("See where every file is now", "yt2md files --json") if renamed else ("Put them into SurfSense too", "yt2md surfsense organize PLAN.json"))
         self.ui.done("organized", f"\nRenamed, with {moved} files in it." if renamed else f"\n{moved} files moved into {count} folders.", moved=moved, folders=count, empty=list(map(str, empty)), next=steps)
@@ -198,7 +212,8 @@ class Commands(SourceCommands):
         if len(rest) != 2:
             raise Problem(2, 'Give a name and a folder: yt2md remember surfsense "C:\\Users\\YOU\\.surfsense"', "input")
         name, value = memory.name_of(rest[0]), rest[1].strip().strip("\"'")
-        steps, more = [], {}
+        steps: list[tuple[str, str | None]] = []
+        more: dict[str, Any] = {}
         if name == memory.WORKSPACE:
             books = surfsense.shelf(self.surfsense_place())
             chosen = self.choose_workspace(books.workspaces(), value)

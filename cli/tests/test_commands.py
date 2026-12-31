@@ -4,6 +4,11 @@ import io
 import json
 import os
 import re
+import signal
+import ssl
+import subprocess
+import sys
+import time
 import urllib.error
 from importlib import resources
 from pathlib import Path
@@ -73,7 +78,8 @@ def test_piped_text(world, monkeypatch):
 def test_the_question_to_youtube(monkeypatch, answer, state, kind):
     asked = []
 
-    def urlopen(url, timeout):
+    def urlopen(url, timeout, context):
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname and len(context.get_ca_certs()) > 50
         asked.append(url)
         if isinstance(answer, int):
             raise urllib.error.HTTPError(url, answer, "no", {}, None)
@@ -83,6 +89,41 @@ def test_the_question_to_youtube(monkeypatch, answer, state, kind):
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
     got = check.ask(f"https://www.youtube.com/watch?v={V}")
     assert (got["state"], got["kind"]) == (state, kind) and asked[0].startswith("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D")
+
+
+def test_youtube_is_not_asked_on_when_it_does_not_answer(world, monkeypatch):
+    """Without the internet every question takes 15 seconds, and with too many YouTube only gets angrier."""
+    asked, answers = [], iter(["not_checked", "", "not_checked", "restricted", "not_checked", "not_checked"])
+    monkeypatch.setattr(check, "ask", lambda url: asked.append(url) or {"state": check.UNSURE, "title": None, "channel": None, "kind": next(answers), "message": "m"})
+    done = world.run("check", " ".join(f"https://youtu.be/vid{n:08}" for n in range(20)), "--json")
+    assert len(asked) == 6 and [e["kind"] for e in done.event("link")][6:] == ["not_checked"] * 14 and "did not answer" in done.event("link")[-1]["message"]
+
+
+def test_a_picture_inside_a_text_takes_no_time():
+    """One word of a million letters. With a pattern that tries every place in it, this took hours."""
+    begun = time.time()
+    for word in ("a" * 10**6, "ab/+PL" * 170_000, "x-" * 500_000 + "://", "a." * 500_000):
+        assert [f.link for f in links.scan(f"![x](data:image/png;base64,{word}) https://youtu.be/{V}") if f.link] == [Link(video=V)]
+    assert time.time() - begun < 5
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a console is needed to send it, see test_terminal.py")
+def test_ctrl_c_stops_at_once_where_nothing_is_in_the_middle(tmp_path):
+    code = ("import sys, time; from yt2md import check, cli\n"
+            "check.ask = lambda url: time.sleep(30)\nsys.exit(cli.run(['check', 'https://youtu.be/vid00000001', '--json']))")
+    process = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "YT2MD_HOME": str(tmp_path)}, stdout=subprocess.PIPE, text=True)
+    time.sleep(1.5)
+    process.send_signal(signal.SIGINT)
+    begun = time.time()
+    said = json.loads(process.communicate(timeout=20)[0])
+    assert time.time() - begun < 5 and process.returncode == 130 and (said["event"], said["kind"], said["message"]) == ("error", "stopped", "Stopped.")
+
+
+def test_a_wrong_option_is_said_in_json_too(world):
+    for wrong in (["check", "x", "--colour", "--json"], [LINK, "--limit", "many", "--json"], [LINK, "--video", "--playlist", "--json"]):
+        done = world.run(*wrong)
+        assert done.code == 2 and done.event("error")[0]["kind"] == "input" and done.event("error")[0]["next"], done.out
+    assert "Unrecognized arguments: --colour." in world.run("check", "x", "--colour").out
 
 
 def test_broken_links_do_not_stop_the_good_ones(world):

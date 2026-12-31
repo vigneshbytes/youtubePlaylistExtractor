@@ -16,6 +16,19 @@ env:
   YT2MD_SOURCE: https://github.com/${{ github.repository }}/archive/${{ github.event.pull_request.head.sha || github.sha }}.zip#subdirectory=cli
   YT2MD_NO_START: "1"
 jobs:
+  # Looks for mistakes without running anything, also in the parts that only run on Windows.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: pipx install uv==0.14.0
+      - run: uvx ruff@0.16.9 check
+      - run: uv run --with mypy==2.5.0 --with types-requests mypy
+
   tests:
     strategy:
       fail-fast: false

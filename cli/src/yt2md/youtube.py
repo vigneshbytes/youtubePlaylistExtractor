@@ -30,7 +30,7 @@ class NoPlaylist(Exception):
 
 
 _PATTERNS = [(name, re.compile(pattern, re.I)) for name, pattern in (
-    ("blocked", r"not a bot|HTTP Error 429|too many requests|try again later|rate.?limit|unusual traffic|captcha|/sorry/"),
+    ("blocked", r"not a bot|HTTP Error 429|too many requests|try again later|rate.?limit|unusual traffic|captcha|/sorry/|likely being blocked"),
     ("age_restricted", r"confirm your age|age.restricted|inappropriate for some users"),
     ("members_only", r"members.only|join this channel|available to this channel's members"),
     ("paid", r"requires payment|\bpurchase|\brent(?:al|ed)?\b"),
@@ -41,6 +41,9 @@ _PATTERNS = [(name, re.compile(pattern, re.I)) for name, pattern in (
     ("network", r"timed out|timeout|getaddrinfo|name resolution|connection|unable to connect|urlopen|network is unreachable|"
                 r"remote end closed|ssl|certificate|incomplete ?read|HTTP Error 5\d\d|temporary failure|transport"),
 )]
+
+
+_UNTRUSTED = re.compile("certificate.verify.failed", re.I)
 
 
 def classify(message: str) -> str:
@@ -85,10 +88,11 @@ class YouTube:
 
     def __init__(self, home: Path, *, lang: str | None = None) -> None:
         self.home = home
-        self.lang = lang.lower() if lang else None
+        self.lang = lang
         self._session = None
         self._listener = _Listener()
         self._backup_blocked = False
+        self._computers_certificates = False
 
     def pause(self) -> tuple[float, float]:
         """From one video to the next, in seconds. yt-dlp makes this pause itself only when it downloads videos."""
@@ -106,8 +110,12 @@ class YouTube:
         if not self._session:
             self._session = yt_dlp.YoutubeDL({
                 **_preset(),
+                # Its command line only writes errors down and goes on. Then a lost connection or "too many requests" would
+                # look like a video that does not exist, and half a playlist like a whole one.
+                "ignoreerrors": False,
                 "logger": self._listener, "quiet": True, "noprogress": True, "color": "never",
                 "cachedir": str(self.home / "cache" / "yt-dlp"),
+                "compat_opts": {*(_preset().get("compat_opts") or ()), *(("no-certifi",) if self._computers_certificates else ())},
                 "extract_flat": "in_playlist",  # a playlist is a list, its videos are asked for one by one
                 # No part of a video itself: not the file, and none of the requests that prepare it.
                 "skip_download": True, "ignore_no_formats_error": True, "js_runtimes": {},
@@ -123,10 +131,18 @@ class YouTube:
         import yt_dlp
         try:
             return work(self._ydl())
-        except yt_dlp.utils.DownloadError as error:
-            raise_for(str(error))
         except (OSError, yt_dlp.utils.YoutubeDLError) as error:
-            raise_for(f"{type(error).__name__}: {error}")
+            said = str(error) if isinstance(error, yt_dlp.utils.DownloadError) else f"{type(error).__name__}: {error}"
+        if not self._computers_certificates and any(_UNTRUSTED.search(s) for s in (said, *self._listener.warnings)):
+            # An antivirus or a company that looks into secure connections. yt-dlp trusts only its own list of
+            # certificates at first, but can also use the list of the computer, as browsers do.
+            log.info("the certificate was not accepted, trying again with those of this computer")
+            self._computers_certificates = True
+            self.renew()
+            return self._run(work)
+        if classify(said) == "unknown":  # the reason may have come before, as a warning
+            said = next((w for kind in ("blocked", "network") for w in self._listener.warnings if classify(w) == kind), said)
+        raise_for(said)
 
     # --- a playlist ---
 
@@ -172,14 +188,20 @@ class YouTube:
                 raise_for(warning)
             if "HTTP Error 403" in warning and not _has_captions(info):
                 raise Blocked(warning)
+        # yt-dlp says so when YouTube has captions but would not hand them over.
+        hidden = any("missing subtitles" in w for w in self._listener.warnings)
+        if not (_has_captions(info) or hidden or info.get("formats")):
+            # It cannot be played, for a reason nobody has met before. That is not the same as having no captions.
+            for warning in self._listener.warnings:
+                if "format" not in warning.lower():
+                    raise Unavailable("unknown", warning)
         return {
             "id": video_id, "title": info.get("title"), "channel": info.get("channel") or info.get("uploader"),
             "upload_date": _date(info), "duration": info.get("duration"),
             "description": info.get("description"), "tags": info.get("tags") or [],
             "chapters": [{"start": c.get("start_time"), "title": c.get("title")} for c in info.get("chapters") or []],
             "track": choose_track(info, self.lang),
-            # yt-dlp says so when YouTube has captions but would not hand them over.
-            "captions_hidden": any("missing subtitles" in w for w in self._listener.warnings),
+            "captions_hidden": hidden,
         }
 
     def captions(self, track: dict) -> dict:
@@ -235,11 +257,20 @@ def _TimedSession():
     return Session()
 
 
+_PAUSES = {"sleep_interval": 10.0, "max_sleep_interval": 20.0, "sleep_interval_requests": 0.75, "sleep_interval_subtitles": 5.0}
+
+
 @functools.cache
 def _preset() -> dict:
     """What `yt-dlp -t sleep` sets. The user's own yt-dlp settings are not read."""
     import yt_dlp
-    return yt_dlp.parse_options(["--ignore-config", "-t", "sleep"]).ydl_opts
+    try:
+        told = yt_dlp.parse_options(["--ignore-config", "-t", "sleep"]).ydl_opts
+        if told["sleep_interval"] and told["max_sleep_interval"]:
+            return told
+    except (Exception, SystemExit) as error:  # it ends the whole program over an option it does not know
+        log.info("yt-dlp's preset: %s %s", type(error).__name__, error)
+    return dict(_PAUSES)  # an update of yt-dlp has renamed it: the pauses are what matters
 
 
 def _clients() -> list[str]:

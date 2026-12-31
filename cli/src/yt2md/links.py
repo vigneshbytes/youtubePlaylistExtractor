@@ -42,14 +42,20 @@ class Found:
     message: str = ""
 
 
-# What is a link in a text of any kind: a mail, notes, Markdown, a list.
-_LINKS = re.compile(r"(?:https?:|www\.|(?:[\w-]+\.)*youtu(?:be(?:-nocookie)?\.com|\.be)\b)[^\s<>\"`|]*|(?<![\w/=-])(?:PL|UU|OL)[\w-]{16,}(?![\w-])|[^\s<>\"`|]*(?:youtu\.?be|://)[^\s<>\"`|]*", re.I)
+# What is a link in a text of any kind: a mail, notes, Markdown, a list. Word by word, and with the full pattern only where
+# it can fit: a picture inside a Markdown file is one word of a million letters, and would take it hours.
+_WORD = re.compile(r"[^\s<>\"`|]+")
+_HINT = re.compile(r"youtu\.?be|://", re.I)
+_ID = r"(?<![\w/=-])(?:PL|UU|OL)[\w-]{16,}(?![\w-])"
+_LINKS = re.compile(rf"(?:https?:|www\.|(?:[\w-]+\.)*youtu(?:be(?:-nocookie)?\.com|\.be)\b).*|{_ID}|.*(?:youtu\.?be|://).*", re.I)
+_OTHERS = re.compile(rf"(?:https?:|www\.).*|{_ID}", re.I)
 
 
 def scan(text: str) -> list[Found]:
     """Every link in the text, once, in its order, the ones that cannot be used included."""
     found: dict[object, Found] = {}
-    for match in _LINKS.findall(re.sub(r"\]\(|[\[\]]", " ", text)):  # Markdown: [words](link)
+    words = _WORD.findall(re.sub(r"\]\(|[\[\]]", " ", text))  # Markdown: [words](link)
+    for match in (m for word in words for m in (_LINKS if _HINT.search(word) else _OTHERS).findall(word)):
         said = _trimmed(match)
         if not re.search(r"[/.]|^(?:PL|UU|OL)", said):
             continue  # only the word youtube

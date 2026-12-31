@@ -2,16 +2,19 @@
 
 import argparse
 import contextlib
+import functools
 import logging
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 import traceback
+from collections import deque
 from pathlib import Path
-from typing import TextIO
+from typing import NoReturn, TextIO
 
 from yt2md import __version__, check, engine, links, memory, paths, saved, store, system, text, ui
 from yt2md.commands import Commands
@@ -22,7 +25,8 @@ from yt2md.youtube import Blocked, NetworkProblem, NoPlaylist, YouTube
 COMMANDS = ("check", "resume", "status", "files", "move", "rename", "organize", "remember", "forget", "surfsense", "guide", "rebuild", "doctor", "update", "uninstall")
 # Options that belong to some commands only, so a mistake is said and not silently ignored. "" is saving.
 ONLY = {"file": ("", "check", "organize", "surfsense"), "folder": ("", "surfsense"), "to": ("move", "surfsense"), "surfsense": ("",), "workspace": ("", "surfsense"),
-        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "phrase": ("surfsense",), "out": ("", "move", "organize"), "lang": ("", "resume"), "limit": ("", "resume", "surfsense"),
+        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "phrase": ("surfsense",), "out": ("", "move", "organize"), "lang": ("", "resume"),
+        "limit": ("", "resume", "surfsense", "status"),
         "write": ("check", "status", "files", "surfsense", "remember", "guide", "doctor")}
 MANY = 200
 LOGS = 30  # saving runs whose logs are kept
@@ -34,7 +38,7 @@ Saves YouTube playlists and videos as clean Markdown files, files them in folder
   yt2md                              asks for a link and a folder
   yt2md "LINK" [options]             saves a playlist or a video; any text with links in it will do
   yt2md check "TEXT"                 finds the links in a text and says which ones work
-  yt2md status                       what is running now, and how far each playlist got
+  yt2md status [RUN]                 what is running now, and how far each playlist got
   yt2md resume [RUN]                 continues an unfinished run
   yt2md files [ITEM ...]             lists the saved files
   yt2md move ITEM ... --to "A/B"     files saved files in a folder, made when needed
@@ -59,8 +63,13 @@ Every command takes --json, and then answers with one JSON object per line.
 WORST = [0, 3, 6, 2, 5, 1, 4, 130]  # exit codes, from the least to the most important
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise Problem(2, f"{message[:1].upper()}{message[1:]}.", "input", [("See every option", "yt2md --help"), ("The instructions for an AI assistant", "yt2md guide")])
+
+
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="yt2md", description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter, usage="yt2md [LINK or command] [options]",
+    p = Parser(prog="yt2md", description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter, usage="yt2md [LINK or command] [options]",
                                 epilog=f"Exit codes: 0 all saved, 1 unexpected, 2 link or option, 3 some missing, 4 YouTube refuses, 5 this computer, 6 SurfSense is not open, 130 stopped.\nGuide: {ui.ISSUES.removesuffix('/issues')}",
                                 allow_abbrev=False)
     p.add_argument("what", nargs="*", help=argparse.SUPPRESS)
@@ -75,7 +84,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--file", metavar="FILE", help="read the text, or the plan, from this file")
     p.add_argument("--offline", action="store_true", help="for check: only looks at the form of the links")
     p.add_argument("--lang", metavar="CODE", help="another caption language, such as hi, if the video has it")
-    p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet, of each playlist; for surfsense search: at most N results")
+    p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet, of each playlist; for surfsense search: at most N results; for status: the newest N playlists")
     p.add_argument("--all", action="store_true", help=f"confirms a run of more than {MANY} videos")
     which = p.add_mutually_exclusive_group()
     which.add_argument("--video", action="store_true", help="when a link names both: only the video")
@@ -101,9 +110,11 @@ class App(Commands):
         self.memory = memory.Memory(self.home)
         self.stop = engine.Stop()
         self.make_youtube = make_youtube
+        self.youtube: YouTube | None = None
+        self.failures: deque[str | None] = deque(maxlen=engine.SAME_FAILURES)
         self.log_file: Path | None = None
         self.guided = False
-        self.base: Path | None = None
+        self.saving = False
 
     # --- start ---
 
@@ -115,12 +126,12 @@ class App(Commands):
         for option, commands in ONLY.items():
             if getattr(a, option) not in (None, False) and name not in commands:
                 raise Problem(2, f"--{option} does nothing with {'yt2md ' + name if name else 'saving'}. See: yt2md --help")
-        if name in ("status", "doctor", "update", "uninstall", "guide") and rest:
+        if name in ("doctor", "update", "uninstall", "guide") and rest:
             raise Problem(2, f'"yt2md {name}" takes nothing after it.')
         if a.write:
             sys.stdout = self.new_file(a.write)
         if name in ("status", "guide"):  # these never wait for anything, not even for the log
-            return self.status() if name == "status" else self.do_guide()
+            return self.status(rest) if name == "status" else self.do_guide()
         self.start_log(name)
         if name in ("check", "files", "remember", "forget", "surfsense"):  # these work while something is being saved
             return getattr(self, f"do_{name}")(rest)
@@ -128,9 +139,10 @@ class App(Commands):
             with self.alone():
                 return getattr(self, f"do_{name}")(rest)
         if name == "doctor":
-            return system.doctor(self.ui, self.home, setup=a.setup, as_json=a.json)
+            with self.stop.careful():  # it may be repairing
+                return system.doctor(self.ui, self.home, setup=a.setup, as_json=a.json)
         if name == "update":
-            with self.alone():
+            with self.alone(), self.stop.careful():  # half an update is a broken yt2md
                 return system.update(self.ui, self.home)
         if name == "uninstall":
             with self.alone():
@@ -139,6 +151,7 @@ class App(Commands):
         if name == "rebuild":
             with self.alone():
                 return self.rebuild(rest)
+        self.saving = True
         with self.alone():
             if name == "resume":
                 return self.resume(rest)
@@ -235,19 +248,33 @@ class App(Commands):
     def alone(self):
         return _Alone(self.store)
 
+    def reader(self, lang: str | None = None) -> YouTube:
+        """One session for all links of a command, as yt-dlp keeps one for everything it is given."""
+        self.youtube = self.youtube or self.make_youtube(self.home)
+        self.youtube.lang = lang
+        return self.youtube
+
     # --- commands ---
 
-    def status(self) -> int:
+    def one_run(self, said: str, runs: list[dict]) -> dict:
+        if found := next((r for r in runs if r["run"] == said.strip().lower()), None):
+            return found
+        raise Problem(2, f'There is no run "{said}". See them with: yt2md status', next=[("See every run", "yt2md status")])
+
+    def status(self, rest: list[str]) -> int:
         runs = self.store.all()
-        now = self.store.now()
+        if rest:
+            runs = [self.one_run(said, runs) for said in rest]
+        shown = runs[:self.args.limit] if self.args.limit else runs
+        now, wait = self.store.now(), engine.resting(self.store)
         if now:
             left = max(0, now["until"] - time.time()) if now.get("until") else None
             words = " ".join(filter(None, [f"Working now on {now['run']}:" if now.get("run") else "Working now:", f"{now['done']} of {now['to_do']} done," if "done" in now else "",
                                            now["doing"], f"{text.one_line(now.get('title'))[:60]}" if now.get("title") else "", f"({ui.about(left)} left)" if left else ""]))
             self.ui.tell("now", words, **{k: v for k, v in now.items() if k not in ("until", "since")}, **({"wait_left": round(left)} if left is not None else {}), quiet_for=round(time.time() - now.get("since", time.time())))
-        elif self.args.json:
-            self.ui.emit("now", doing=None)
-        for run in runs:
+        elif wait or self.args.json:
+            self.ui.tell("now", f"YouTube refused a short while ago. It is asked nothing for another {ui.about(wait)}.", doing=None, **({"rest_left": round(wait)} if wait else {}))
+        for run in shown:
             n = store.counts(run)
             if self.args.json:
                 self.ui.emit("run", run=run["run"], title=run["title"], folder=run["folder"], finished=run["finished"], **n)
@@ -256,28 +283,28 @@ class App(Commands):
                 self.ui.say(f"{run['run']:<5}{n['saved']:>4} of {n['total']:<4} {state:<10} {text.one_line(run['title'])[:50]}   {paths.short(run['folder'])}")
                 for video in ui.unsaved(run):
                     self.ui.say(f"          not saved: {ui.missing(video)}")
-        if not runs and not self.args.json:
-            self.ui.say("No runs yet.")
+        waiting = [r for r in runs if not r["finished"]]
+        more = f"  and {len(runs) - len(shown)} more" if len(runs) > len(shown) else "" if runs else "No runs yet."
+        steps = [("Look again in some minutes. It goes on by itself", "yt2md status --limit 1")] if now else [("Continue", f"yt2md resume {waiting[0]['run']}")] if waiting else []
+        self.ui.done("status", more, runs=len(runs), unfinished=len(waiting), next=steps)
         return 0
 
     def resume(self, rest: list[str]) -> int:
         runs = self.store.all()
         if rest:
-            run = next((r for r in runs if r["run"] == rest[0].lower()), None)
-            if not run:
-                raise Problem(2, f'There is no run "{rest[0]}". See them with: yt2md status')
+            run = self.one_run(rest[0], runs)
         else:
             run = next((r for r in runs if not r["finished"]), None) or \
                 next((r for r in runs if any(v["status"] == store.FAILED for v in r["videos"].values())), None)
             if not run:
-                self.ui.say("Nothing to continue.")
+                self.ui.done("nothing_to_do", "Nothing to continue.")
                 return 0
         return self.go(run)
 
     def rebuild(self, rest: list[str]) -> int:
         if len(rest) != 1:
             raise Problem(2, "Say which folder: yt2md rebuild FOLDER")
-        folder = Path(rest[0]).expanduser().absolute()
+        folder = self.memory.folder(rest[0])
         runs = [r for r in self.store.all() if _same(Path(r["folder"]), folder)]
         if not runs:
             raise Problem(2, f"yt2md has no saved data for {paths.short(folder)}. See the folders it knows with: yt2md status")
@@ -297,28 +324,29 @@ class App(Commands):
                 shared.add(engine.describe(raw))
             keys = shared.update()
             run["shared"] = shared.lines
-            for video_id, raw in raws.items():
-                video = run["videos"][video_id]
-                path = folder / video["file"]
-                if not raw:
-                    lost += 1
-                    continue
-                if path.exists() and store.fingerprint(path.read_text(encoding="utf-8", errors="replace")) != video.get("hash"):
-                    if overwrite is None:
-                        overwrite = self.ui.yes("Some files were edited by you. Overwrite those too?", False)
-                    if not overwrite:
-                        kept += 1
+            try:
+                for video_id, raw in raws.items():
+                    video = run["videos"][video_id]
+                    path = folder / video["file"]
+                    if not raw:
+                        lost += 1
                         continue
-                try:
-                    engine.write_video(run, video, raw, keys)
-                except engine.StorageProblem as error:
-                    raise Problem(5, str(error)) from error
-                written += 1
-            self.store.save(run)
-        self.ui.say(f"Rebuilt {written} files." + (f" Kept {kept} that you edited." if kept else "")
-                    + (f" {lost} could not be rebuilt: their saved data is gone." if lost else ""))
-        if self.args.json:
-            self.ui.emit("rebuild", written=written, kept=kept, lost=lost, folder=str(folder))
+                    if path.exists() and store.fingerprint(path.read_text(encoding="utf-8", errors="replace")) != video.get("hash"):
+                        if overwrite is None:
+                            overwrite = self.ui.yes("Some files were edited by you. Overwrite those too?", False)
+                        if not overwrite:
+                            kept += 1
+                            continue
+                    with self.stop.careful() as stop:
+                        engine.write_video(run, video, raw, keys)
+                        stop.here()
+                    written += 1
+            except engine.StorageProblem as error:
+                raise Problem(5, str(error)) from error
+            finally:  # or the files written so far would look as if somebody had edited them
+                self.store.save(run)
+        self.ui.done("rebuild", f"Rebuilt {written} files." + (f" Kept {kept} that you edited." if kept else "")
+                     + (f" {lost} could not be rebuilt: their saved data is gone." if lost else ""), written=written, kept=kept, lost=lost, folder=str(folder))
         return 3 if lost else 0
 
     def uninstall(self) -> int:
@@ -331,7 +359,8 @@ class App(Commands):
             progress = self.ui.yes("Also delete saved progress and raw data?", False)
         logging.shutdown()
         log.handlers.clear()
-        return system.uninstall(self.ui, self.home, progress=progress)
+        with self.stop.careful():
+            return system.uninstall(self.ui, self.home, progress=progress)
 
     # --- links ---
 
@@ -400,7 +429,7 @@ class App(Commands):
         return run
 
     def ask_youtube(self, work):
-        youtube = self.make_youtube(self.home)
+        youtube = self.reader()
         worker = engine.Engine(self.store, youtube, self.ui, self.stop)
         try:
             worker.rest()
@@ -413,8 +442,6 @@ class App(Commands):
         except NetworkProblem as error:
             log.info("lookup: %s", error)
             raise Problem(5, "YouTube could not be reached. Check your internet connection, and turn off a VPN if you use one.") from None
-        finally:
-            youtube.renew()
 
     def returning(self, run: dict, new: int) -> None:
         failed = sum(v["status"] == store.FAILED for v in run["videos"].values())
@@ -516,11 +543,9 @@ class App(Commands):
             return self.dry_run(run, queue)
 
         lang = run["lang"] = a.lang or run.get("lang")
-        youtube = self.make_youtube(self.home, lang=lang)
-        worker = engine.Engine(self.store, youtube, self.ui, self.stop, lang=lang)
+        worker = engine.Engine(self.store, self.reader(lang), self.ui, self.stop, lang=lang, failures=self.failures)
         with system.awake():
             code = worker.work(run, queue)
-        youtube.renew()
         if run["kind"] == "video" and (title := next(iter(run["videos"].values())).get("title")):
             run["title"] = title
             self.store.save(run)
@@ -667,8 +692,16 @@ class Private(logging.Formatter):
     """Keeps the user's folder name and internet address out of the log."""
 
     def format(self, record: logging.LogRecord) -> str:
-        line = super().format(record).replace(str(Path.home()), "~")
+        line = _home_in(str(Path.home())).sub("~", super().format(record))
         return re.sub(r"\b(ip(?:bits)?=)[^&\s]+", r"\1...", line)
+
+
+@functools.cache
+def _home_in(home: str) -> re.Pattern:
+    """Python doubles each \\ of a Windows path in an error message, others write /, and capitals make no difference."""
+    if not re.match(r"[A-Za-z]:", home):
+        return re.compile(re.escape(home))
+    return re.compile(r"[\\/]+".join(re.escape(part) for part in re.split(r"[\\/]+", home) if part), re.I)
 
 
 def _same(a: Path, b: Path) -> bool:
@@ -749,12 +782,18 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding=None if stream.isatty() else "utf-8", errors="replace")
-    args = parser().parse_args(argv)
+    said = sys.argv[1:] if argv is None else argv
+    try:
+        args = parser().parse_args(said)
+    except Problem as error:
+        ui.choose(as_json="--json" in said, plain=True, yes=True).problem(error)
+        return error.code
     app = App(args, make_youtube)
     screen = sys.stdout
     old = signal.signal(signal.SIGINT, app.stop)
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, lambda *_: setattr(app.stop, "pressed", 2))
+    for name in ("SIGTERM", "SIGBREAK"):  # the second is Windows': Ctrl+Break, or a program that ends those it started
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), app.stop.now)
     # At a question, Ctrl+C simply leaves.
     ask = app.ui.ask
 
@@ -777,12 +816,16 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
     except ui.Quit:
         pass
     except (KeyboardInterrupt, EOFError, engine.Interrupted):
-        code = 130
         app.ui.close()
-        app.ui.say("\nStopped. Finished videos are saved.")
+        app.ui.say()
+        problem = Problem(130, "Stopped." + (" Finished videos are saved." if app.saving else ""))
     except BrokenPipeError:  # whatever read the output has gone; progress is saved
         code = 130
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    except sqlite3.Error as error:
+        log.error("%s", traceback.format_exc())
+        problem = Problem(5, f"SurfSense's database cannot be read: {error}. Try it again. If it stays like that, SurfSense may have changed: update yt2md.", "surfsense_unreadable",
+                          [("Get the newest yt2md", "yt2md update")])
     except OSError as error:  # YouTube's connection problems never come this far: this is a folder or a disk
         log.error("%s", traceback.format_exc())
         what = paths.short(error.filename) if isinstance(error.filename, (str, Path)) else "A folder or file"
@@ -790,12 +833,15 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
     except Exception as error:
         log.error("%s", traceback.format_exc())
         where = f" Details are in {paths.short(app.log_file)}." if app.log_file else ""
-        problem = Problem(1, f"Something unexpected went wrong ({type(error).__name__}). Your progress is safe.{where}")
+        problem = Problem(1, f"Something unexpected went wrong ({type(error).__name__}). Your progress is safe.{where}",
+                          next=[("Get the newest version, then do it again", "yt2md update"), (f"If it stays like that, report it at {ui.ISSUES}", None)])
         if args.verbose:
             traceback.print_exc()
     finally:
         app.ui.close()
         signal.signal(signal.SIGINT, old)
+        if app.youtube and code != 130 and not problem:
+            app.youtube.renew()
         if args.write and sys.stdout is not screen:
             file, sys.stdout = sys.stdout, screen
             with contextlib.suppress(OSError):
@@ -817,10 +863,8 @@ def run(argv: list[str] | None = None, make_youtube=YouTube) -> int:
 
 def hold() -> None:
     """A window opened by a double click must not vanish with the message in it."""
-    try:
+    with contextlib.suppress(EOFError, KeyboardInterrupt):
         input("Press Enter to close. ")
-    except (EOFError, KeyboardInterrupt):
-        pass
 
 
 def entry() -> None:

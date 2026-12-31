@@ -4,7 +4,9 @@ not to also against the real one: see desk.py."""
 import json
 import os
 import shutil
+import signal
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -236,6 +238,69 @@ def test_a_database_of_the_future(world, desk, notes):
     assert world.run("surfsense", "read", "9").out == "Another text about numbers.\n"
     told = world.run("surfsense")
     assert "database could not be read" in told.out and "closed" in told.out
+
+
+@only_the_stand_in
+@pytest.mark.parametrize("change", ["ALTER TABLE folders RENAME COLUMN parent_id TO above", "ALTER TABLE documents RENAME COLUMN dedup_key TO fingerprint"])
+def test_a_database_with_another_column(world, desk, notes, change):
+    """It is noticed at once, and the copies are read."""
+    world.run("surfsense", "add", str(notes / "What is AI？ ｜ 1.md"))
+    copies = desk.data / "data/workspaces" / str(desk.space) / "agent/threads/1/sources/Maths"
+    copies.mkdir(parents=True)
+    (copies / "Lecture [7].md").write_text("neural networks", encoding="utf-8")
+    db = desk.db()
+    db.execute(change)
+    db.commit()
+    db.close()
+    assert [(s["id"], s["title"], s["folder"]) for s in world.run("surfsense", "tree", "--json").event("source")] == [(7, "Lecture", "Maths")]
+    assert world.run("files", "--json").code == 0
+
+
+@only_the_stand_in
+def test_a_damaged_database_is_explained(world, desk, notes, monkeypatch):
+    def broken(*_, **__):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+    monkeypatch.setattr(surfsense.Shelf, "workspace", broken)
+    done = world.run("surfsense", "tree", "--json")
+    assert done.code == 5 and done.event("error")[0]["kind"] == "surfsense_unreadable" and world.run("files").code == 0
+
+
+@only_the_stand_in
+def test_a_busy_surfsense_is_not_called_closed(world, desk, notes, monkeypatch):
+    """While it reads many files it can be slow. A question is asked again, a change is not."""
+    call, asked = surfsense.Service.call, []
+    monkeypatch.setattr(surfsense.Service, "call", lambda self, method, path, *a, **k: call(self, method, path, *a, **{**k, "timeout": 0.3}))
+    serve, slow = desk.serve, {}
+
+    def slowly(db, method, url, *rest):
+        asked.append((method, url.path))
+        if slow.get(method, 0) > 0:
+            slow[method] -= 1
+            time.sleep(0.6)
+        return serve(db, method, url, *rest)
+    monkeypatch.setattr(desk, "serve", slowly)
+    slow["GET"] = 1
+    assert world.run("surfsense", "mkdir", "A", "--json").code == 0 and asked[:2] == [("GET", "/health")] * 2
+    slow["POST"] = 1
+    asked.clear()
+    done = world.run("surfsense", "mkdir", "B", "--json")
+    error = done.event("error")[0]
+    assert (done.code, error["kind"]) == (5, "surfsense_busy") and "look what is there" in error["message"] and len([a for a in asked if a[0] == "POST"]) == 1
+    slow["GET"] = 99
+    status = world.run("surfsense", "--json").event("surfsense")[0]
+    assert status["open"] and status["busy"]
+    slow.clear()
+    time.sleep(1)
+
+
+@only_the_stand_in
+def test_ctrl_c_while_surfsense_reads(world, desk, notes, monkeypatch):
+    """It can take an hour. What was added stays, and is said."""
+    desk.reads = False
+    monkeypatch.setattr(surfsense, "wait", lambda *_, **__: signal.raise_signal(signal.SIGINT))
+    done = world.run("surfsense", "add", str(notes), "--wait", "--json")
+    error = done.event("error")[0]
+    assert done.code == 130 and error["kind"] == "stopped" and error["changed"] == 6 and "they stay" in error["message"]
 
 
 def test_the_program_never_writes_into_its_folder():

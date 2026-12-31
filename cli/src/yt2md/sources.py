@@ -1,10 +1,11 @@
 """The commands for SurfSense's Sources: looking, workspaces, folders, and filing sources and files in them."""
 
+import argparse
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from yt2md import memory, saved, surfsense
+from yt2md import engine, memory, saved, store, surfsense, ui
 from yt2md.problems import Problem
 
 SURFSENSE = ("find", "tree", "search", "read", "workspace", "mkdir", "add", "move", "rename", "organize")
@@ -24,7 +25,18 @@ class Wishes:
 
 
 class SourceCommands:
-    """Part of the program in cli.py."""
+    """Part of the program in cli.py, which brings these."""
+    args: argparse.Namespace
+    ui: ui.Plain
+    store: store.Store
+    memory: memory.Memory
+    stop: engine.Stop
+
+    def given(self, rest: list[str]) -> str:
+        raise NotImplementedError
+
+    def plan(self, rest: list[str]) -> dict[str, list[str]]:
+        raise NotImplementedError
 
     def surfsense_place(self) -> surfsense.Place:
         return surfsense.locate(self.memory.get(memory.SURFSENSE))
@@ -85,16 +97,17 @@ class SourceCommands:
     def _ss_status(self, _rest) -> int:
         place = self.surfsense_place()
         books = surfsense.shelf(place)
+        is_open, busy = True, False
         try:
             surfsense.Service(place)
-            is_open = True
         except Problem as problem:
-            if problem.code != 6:
+            busy = problem.kind == "surfsense_busy"
+            if problem.code != 6 and not busy:
                 raise
-            is_open = False
+            is_open = busy
         whole = isinstance(books, surfsense.Shelf)
         self.ui.say(f"Data folder   {place.data}")
-        self.ui.say("SurfSense is  " + ("open: looking and changing work" if is_open else "closed: looking works, changing needs it open"))
+        self.ui.say("SurfSense is  " + ("open, but busy: wait a little before changing something" if busy else "open: looking and changing work" if is_open else "closed: looking works, changing needs it open"))
         if not whole:
             self.ui.warn("Its database could not be read, so only sources that were ticked in an agent chat are seen. Update yt2md: yt2md update")
         spaces = [books.workspace(w.id, w.name) for w in books.workspaces()]
@@ -110,14 +123,14 @@ class SourceCommands:
         if len(spaces) > 1 and not any(t["used"] for t in told):
             steps.insert(0, ("Choose the workspace to use from now on", f"yt2md remember workspace {spaces[0].id}"))
         steps.append(("Make another workspace", 'yt2md surfsense workspace "NAME"') if is_open else ("Open SurfSense before changing anything", None))
-        self.ui.done("surfsense", folder=str(place.data), open=is_open, reads="database" if whole else "copies", workspaces=told, next=steps)
+        self.ui.done("surfsense", folder=str(place.data), open=is_open, busy=busy, reads="database" if whole else "copies", workspaces=told, next=steps)
         return 0
 
-    def _look(self) -> tuple[surfsense.Place, surfsense.Shelf | surfsense.Copies, surfsense.Workspace]:
+    def _look(self, *, sizes: bool = False) -> tuple[surfsense.Place, surfsense.Shelf | surfsense.Copies, surfsense.Workspace]:
         place = self.surfsense_place()
         books = surfsense.shelf(place)
         chosen = self.choose_workspace(books.workspaces())
-        return place, books, books.workspace(chosen.id, chosen.name)
+        return place, books, books.workspace(chosen.id, chosen.name, sizes=sizes)
 
     def _below(self, workspace: surfsense.Workspace) -> str:
         """The folder of --folder, which must exist."""
@@ -127,7 +140,7 @@ class SourceCommands:
         return said
 
     def _ss_tree(self, _rest) -> int:
-        place, books, w = self._look()
+        place, books, w = self._look(sizes=True)
         below = surfsense.key(self._below(w))
         books.close()
 
@@ -137,7 +150,7 @@ class SourceCommands:
         for s in w.sources:
             if inside(s.path):
                 sources.setdefault(s.path, []).append(s)
-        folders = sorted({f.path: f.id for f in w.folders.values() if inside(f.path)}.items() or {p: None for p in sources}.items(), key=lambda f: surfsense.key(f[0]).split("/"))
+        folders = sorted({f.path: f.id for f in w.folders.values() if inside(f.path)}.items() or dict.fromkeys(sources).items(), key=lambda f: surfsense.key(f[0]).split("/"))
         self.ui.say(f'Workspace {w.id}, "{w.name}"')
         for path, number in folders:
             here, depth = sources.get(path, []), path.count("/") + 1 if path else 0
@@ -306,6 +319,7 @@ class SourceCommands:
 
         count = dict.fromkeys(("folders_made", "folders_moved", "moved", "added", "already_there", "elsewhere", "stayed", "refused"), 0)
         new: dict[int, int] = {}
+        failed = 0
         try:
             self._do_folders(service, draft, w, count, wishes)
             for number, folder, title in verdicts:
@@ -313,14 +327,16 @@ class SourceCommands:
                 self.ui.tell("source", f"#{number}  {title}   was there already", result="already_there", id=number, title=title, folder=draft.path(folder), workspace=w.id)
             self._do_moves(service, draft, w, count, moves, held)
             self._do_uploads(service, draft, w, count, uploads, elsewhere, new)
-        except Problem as problem:
+            if self.args.wait and new:
+                failed = self._wait(service, w, new)
+        except (Problem, KeyboardInterrupt) as error:
+            end = error if isinstance(error, Problem) else Problem(130, "Stopped.")
             changed = sum(count[k] for k in ("folders_made", "folders_moved", "moved", "added"))
             if changed:
-                problem.message += f" Before that, {changed} changes had been made, and they stay."
-                problem.next = [*problem.next, ("See what is there now", "yt2md surfsense tree" + self._at())]
-            problem.more["changed"] = changed
-            raise
-        failed = self._wait(service, w, new) if self.args.wait and new else 0
+                end.message += f" Before that, {changed} changes had been made, and they stay."
+                end.next = [*end.next, ("See what is there now", "yt2md surfsense tree" + self._at())]
+            end.more["changed"] = changed
+            raise end from None
         empty = self._emptied(draft, held, moves, new, wishes)
 
         waiting: dict[str, list[str]] = {}
@@ -371,12 +387,12 @@ class SourceCommands:
             elif f.path not in uploads.setdefault(folder := draft.ensure(path), []):
                 uploads[folder].append(f.path)
         for number in [n for n, folder in moves.items() if by_number[n].folder == folder]:
-            verdicts.append((number, moves.pop(number), by_number[number].title))
+            verdicts.append((number, moves.pop(number), by_number[number].title))  # noqa: PERF401
         for path, into in wishes.carry:
             draft.put(draft.find(path).id, targets[into])
         for path, name in wishes.rename:
-            folder = draft.find(path)
-            draft.put(folder.id, folder.parent, surfsense.split(name)[0])
+            renamed = draft.find(path)
+            draft.put(renamed.id, renamed.parent, surfsense.split(name)[0])
         return uploads, moves, list(dict.fromkeys(verdicts)), elsewhere
 
     def _do_folders(self, service, draft: surfsense.Draft, w, count: dict, wishes: Wishes) -> None:

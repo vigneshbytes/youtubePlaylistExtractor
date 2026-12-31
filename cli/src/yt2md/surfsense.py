@@ -4,20 +4,18 @@ Two ways in, as SurfSense 2.4.0 offers them. Its local service, whose address it
 `api-url` "for tools outside the app" while it is open: everything that changes something goes there.
 And its database, read-only, for looking, also while SurfSense is closed."""
 
+import contextlib
 import difflib
 import hashlib
 import json
 import logging
-import mimetypes
 import os
 import re
 import sqlite3
 import sys
 import time
 import unicodedata
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +26,7 @@ log = logging.getLogger("yt2md")
 DATABASE, ADDRESS, MOVED = "surfsense.db", "api-url", "storage-location.json"
 DEEPEST = 8  # levels of folders
 AT_ONCE = 10  # files in one upload
+PATIENT = 3  # so often a question is asked when there is no answer in time
 MARKS = ".,:;!?\u0964\u0965\u3002\u3001\uff0c\uff1f\uff01\u00bf\u00a1()[]{}\u201c\u201d\u2018\u2019\u00ab\u00bb'\""
 
 FIND = """\
@@ -167,6 +166,11 @@ class Workspace:
 
 # --- looking: the database, read-only ----------------------------------------------------
 
+# What is read there. When a new SurfSense names something in another way, that shows at once and not halfway.
+COLUMNS = {"workspaces": "id, name", "folders": "id, parent_id, name, workspace_id, state",
+           "documents": "id, workspace_id, title, document_type, status, folder_id, dedup_key, error_message, content"}
+
+
 class Shelf:
     def __init__(self, where: Place) -> None:
         self.place = where
@@ -184,7 +188,9 @@ class Shelf:
     def _open(address: str) -> sqlite3.Connection:
         db = sqlite3.connect(address, uri=True, timeout=10)
         try:
-            db.execute("SELECT 1 FROM workspaces LIMIT 1")
+            db.execute("SELECT 1 FROM workspaces LIMIT 1").fetchone()
+            for table, columns in COLUMNS.items():
+                db.execute(f"SELECT {columns} FROM {table} LIMIT 0")
         except sqlite3.Error:
             db.close()
             raise
@@ -197,11 +203,12 @@ class Shelf:
     def workspaces(self) -> list[Workspace]:
         return [Workspace(r["id"], r["name"]) for r in self.db.execute("SELECT id, name FROM workspaces ORDER BY id")]
 
-    def workspace(self, number: int, name: str = "") -> Workspace:
+    def workspace(self, number: int, name: str = "", *, sizes: bool = False) -> Workspace:
+        """With `sizes`, SQLite reads every text to count its letters."""
         folders = {r["id"]: Folder(r["id"], r["parent_id"], r["name"]) for r in self.db.execute(
             "SELECT id, parent_id, name FROM folders WHERE workspace_id = ? AND state IN ('ready', 'placeholder')", (number,))}
         sources = [Source(r["id"], r["title"], r["document_type"], r["status"], r["folder_id"], digest=r["dedup_key"], size=r["size"] or 0, error=r["error_message"])
-                   for r in self.db.execute("SELECT id, title, document_type, status, folder_id, dedup_key, error_message, length(content) AS size "
+                   for r in self.db.execute(f"SELECT id, title, document_type, status, folder_id, dedup_key, error_message, {'length(content)' if sizes else '0'} AS size "
                                             "FROM documents WHERE workspace_id = ? ORDER BY title COLLATE NOCASE, id", (number,))]
         return Workspace(number, name, folders, sources).arrange()
 
@@ -241,7 +248,7 @@ class Copies:
                 found.setdefault(int(named[1]), (f"Source {named[1]}", "", file))
         return found
 
-    def workspace(self, number: int, name: str = "") -> Workspace:
+    def workspace(self, number: int, name: str = "", *, sizes: bool = False) -> Workspace:
         result = Workspace(number, name)
         for i, (title, path, file) in self._files(number).items():
             result.sources.append(Source(i, title, "FILE", "ready", None, path=path, size=file.stat().st_size))
@@ -463,12 +470,15 @@ def too_deep(path: str, levels: int) -> Problem:
 
 class Service:
     def __init__(self, where: Place) -> None:
+        import urllib.request  # here and not above: looking needs none of it, and starts faster
         self.address = self._address(where)
         # No proxy: this never leaves the computer.
-        self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        self._open, self._request = urllib.request.build_opener(urllib.request.ProxyHandler({})).open, urllib.request.Request
         try:
-            self.call("GET", "/health")
-        except Problem:
+            self.call("GET", "/health", timeout=10)
+        except Problem as problem:
+            if problem.kind == "surfsense_busy":
+                raise
             raise self.closed() from None
 
     @staticmethod
@@ -488,23 +498,32 @@ class Service:
 
     def call(self, method: str, path: str, body: dict | None = None, *, raw: bytes | None = None, kind: str = "application/json", timeout: float = 30):
         data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(self.address + path, data=data, method=method, headers={"Content-Type": kind} if data is not None else {})
-        try:
-            with self._open(request, timeout=timeout) as answer:
-                said = answer.read()
-                return json.loads(said) if said else None
-        except urllib.error.HTTPError as error:
-            said = error.read().decode("utf-8", "replace")
+        request = self._request(self.address + path, data=data, method=method, headers={"Content-Type": kind} if data is not None else {})
+        # While it reads new files, it can be too busy to answer. A question may be asked again, a change may not:
+        # it can have been made all the same.
+        for again in reversed(range(PATIENT if method == "GET" else 1)):
             try:
-                said = json.loads(said).get("detail", said)
-            except (ValueError, AttributeError):
-                pass
-            log.info("SurfSense said %s to %s %s: %s", error.code, method, path, said)
-            said = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
-            raise Problem(5, f"SurfSense refused: {said[:300]}", "surfsense_refused") from None
-        except (OSError, ValueError) as error:
-            log.info("SurfSense at %s: %s", self.address, error)
-            raise self.closed() from None
+                with self._open(request, timeout=timeout) as answer:
+                    said = answer.read()
+                    return json.loads(said) if said else None
+            except (OSError, ValueError) as error:
+                log.info("SurfSense, %s %s: %s", method, path, error)
+                if hasattr(error, "code"):
+                    raise self._refused(error) from None
+                if not isinstance(getattr(error, "reason", error), TimeoutError):
+                    raise self.closed() from None
+                if not again:
+                    raise Problem(5, f"SurfSense is open, but gave no answer for {timeout:g} seconds. It is probably busy with reading files. Wait a few minutes, and look "
+                                  "what is there before you do it again.", "surfsense_busy", [("See what is there", "yt2md surfsense tree")]) from None
+
+    @staticmethod
+    def _refused(error) -> Problem:
+        said = error.read().decode("utf-8", "replace")
+        with contextlib.suppress(ValueError, AttributeError):
+            said = json.loads(said).get("detail", said)
+        said = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
+        log.info("SurfSense said %s: %s", error.code, said)
+        return Problem(5, f"SurfSense refused: {said[:300]}", "surfsense_refused")
 
     def workspaces(self) -> list[Workspace]:
         return [Workspace(w["id"], w["name"]) for w in self.call("GET", "/workspaces")]
@@ -526,6 +545,7 @@ class Service:
         body += f'--{edge}\r\nContent-Disposition: form-data; name="folder_id"\r\n\r\n{folder}\r\n'.encode()
         for file in files:
             name = file.name.replace("\\", "").replace('"', "%22").replace("\r", " ").replace("\n", " ")
+            import mimetypes
             kind = "text/markdown" if file.suffix.lower() == ".md" else mimetypes.guess_type(file.name)[0] or "application/octet-stream"
             body += f'--{edge}\r\nContent-Disposition: form-data; name="files"; filename="{name}"\r\nContent-Type: {kind}\r\n\r\n'.encode()
             body += file.read_bytes() + b"\r\n"
@@ -534,7 +554,7 @@ class Service:
 
     def move(self, workspace: int, folder: int, sources: list[int]) -> dict:
         """{moved, skipped}"""
-        result = {"moved": [], "skipped": []}
+        result: dict[str, list] = {"moved": [], "skipped": []}
         for start in range(0, len(sources), 1000):
             told = self.call("POST", f"/workspaces/{workspace}/documents/move", {"document_ids": sources[start:start + 1000], "folder_id": folder})
             result = {k: result[k] + told[k] for k in result}
@@ -542,7 +562,7 @@ class Service:
 
     def state(self, workspace: int, folders: set[int]) -> dict[int, dict]:
         """What SurfSense is doing with the sources in these folders, by their number."""
-        result = {}
+        result: dict[int, dict] = {}
         for folder in folders:
             offset = 0
             while True:

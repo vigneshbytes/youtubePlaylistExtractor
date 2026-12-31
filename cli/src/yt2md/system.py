@@ -9,12 +9,12 @@ import shutil
 import subprocess
 import sys
 import time
-from importlib import metadata
 from pathlib import Path
 
 from yt2md import __version__, paths
 
 DEFAULT_SOURCE = "https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/refs/heads/main.zip#subdirectory=cli"
+NEWS = "https://github.com/vigneshbytes/youtubePlaylistExtractor/blob/main/CHANGELOG.md"
 PARTS = {"yt-dlp": "yt-dlp", "youtube-transcript-api": "youtube-transcript-api", "Rich": "rich"}
 OWN_FOLDERS = ("bin", "uv", "tools", "python", "cache", "logs")  # what uninstall may delete
 
@@ -52,7 +52,7 @@ def _memory() -> int | None:
             ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
             total = status.total
         else:
-            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")  # type: ignore[attr-defined]
         return round(total / 2**30) or 1
     except (OSError, ValueError, AttributeError):
         return None
@@ -68,7 +68,8 @@ def free_space(path: Path) -> int:
 
 
 def versions() -> dict[str, str | None]:
-    found = {}
+    from importlib import metadata
+    found: dict[str, str | None] = {}
     for name, package in PARTS.items():
         try:
             found[name] = metadata.version(package)
@@ -230,12 +231,12 @@ def remove_from_path(home: Path) -> None:
             lines = file.read_text(encoding="utf-8", errors="surrogateescape").splitlines(keepends=True)
         except OSError:
             continue
-        kept = [line for line in lines if not (folder in line.replace("\\", "") and "added by yt2md" in line)]
-        if kept == lines:
+        others = [line for line in lines if not (folder in line.replace("\\", "") and "added by yt2md" in line)]
+        if others == lines:
             continue
         with contextlib.suppress(OSError):
-            if kept:
-                file.write_text("".join(kept), encoding="utf-8", errors="surrogateescape")
+            if others:
+                file.write_text("".join(others), encoding="utf-8", errors="surrogateescape")
             else:
                 file.unlink()  # it held nothing else
 
@@ -302,7 +303,8 @@ def doctor(ui, home: Path, *, setup: bool = False, as_json: bool = False) -> int
     age = ytdlp_age()
     other = [p for p in (shutil.which("yt-dlp"),) if p and str(home) not in p and Path(sys.prefix) not in Path(p).parents]
     if as_json:
-        ui.emit("doctor", ok=not problems, system=system, parts=parts, on_path=path, problems=problems)
+        steps = [("yt-dlp is old, and old versions stop working", "yt2md update")] if age and age > 30 else []
+        ui.done("doctor", ok=not problems, system=system, parts=parts, on_path=path, problems=problems, ytdlp_age_days=age, repaired=fixed, next=steps)
         return 5 if problems else 0
 
     good, bad, note = ui.signs["good"], ui.signs["bad"], ui.signs["backup"]
@@ -328,9 +330,9 @@ def doctor(ui, home: Path, *, setup: bool = False, as_json: bool = False) -> int
 
 def ytdlp_age() -> int | None:
     try:
-        year, month, day = (int(n) for n in metadata.version("yt-dlp").split(".")[:3])
+        year, month, day = (int(n) for n in (versions()["yt-dlp"] or "").split(".")[:3])
         return int((time.time() - time.mktime((year, month, day, 0, 0, 0, 0, 0, -1))) / 86400)
-    except (metadata.PackageNotFoundError, ValueError, OverflowError):
+    except (ValueError, OverflowError):
         return None
 
 
@@ -344,8 +346,9 @@ def update(ui, home: Path) -> int:
         after = json.loads(fresh.stdout)
     except ValueError:
         raise Trouble("The update did not finish well. Run: yt2md doctor") from None
-    changed = [f"{name} {before.get(name)} to {version}" for name, version in after.items() if before.get(name) != version]
-    ui.say("Updated: " + ", ".join(changed) + "." if changed else "Everything was up to date.")
+    changed = {name: version for name, version in after.items() if before.get(name) != version}
+    ui.done("updated", "Updated: " + ", ".join(f"{name} {before.get(name)} to {version}" for name, version in changed.items()) + "." if changed else "Everything was up to date.", changed=changed, parts=after,
+            next=[(f"What is new: {NEWS}", None)] if "yt2md" in changed else [])
     return 0
 
 
@@ -397,28 +400,28 @@ def uninstall(ui, home: Path, *, progress: bool) -> int:
             with contextlib.suppress(OSError):
                 folder.rmdir()  # only when empty
         ui.say("yt2md is removed.")
-    ui.say("Your .md files are untouched." + ("" if progress else " Saved progress was kept, in case you install it again."))
+    ui.done("uninstalled", "Your .md files are untouched." + ("" if progress else " Saved progress was kept, in case you install it again."), progress_kept=not progress)
     return 0
 
 
 @contextlib.contextmanager
 def awake():
     """The computer does not fall asleep while this lasts. Closing a lid still does it."""
+    command: list[str] = []
     helper = None
     try:
         if os.name == "nt":
             import ctypes
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
         elif sys.platform == "darwin":
-            helper = ["caffeinate", "-i", "-w", str(os.getpid())]
+            command = ["caffeinate", "-i", "-w", str(os.getpid())]
         elif shutil.which("systemd-inhibit") and Path("/run/systemd/system").is_dir():
-            helper = ["systemd-inhibit", "--what=idle:sleep", "--who=yt2md", "--why=Saving a playlist", "--mode=block",
-                      "tail", f"--pid={os.getpid()}", "-f", "/dev/null"]
-        if helper:
-            helper = subprocess.Popen(helper, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                      start_new_session=True)
+            command = ["systemd-inhibit", "--what=idle:sleep", "--who=yt2md", "--why=Saving a playlist", "--mode=block",
+                       "tail", f"--pid={os.getpid()}", "-f", "/dev/null"]
+        if command:
+            helper = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except (OSError, AttributeError):
-        helper = None
+        pass
     try:
         yield
     finally:

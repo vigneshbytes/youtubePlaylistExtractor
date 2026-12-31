@@ -6,6 +6,7 @@ import locale
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Sequence, Set
 
 # A paragraph holds this many English words, or the same room in another script, so
 # SurfSense's 480-token passages never cut one in the middle.
@@ -153,7 +154,7 @@ def hashtags(*texts: str | None) -> list[str]:
     return list(seen.values())
 
 
-def description_lines(text: str | None, chapters: list[str] = ()) -> list[str]:
+def description_lines(text: str | None, chapters: Sequence[str] = ()) -> list[str]:
     """Cleaned lines, '' between paragraphs. Chapter lists go: chapters are headings already."""
     known = {_key(c) for c in chapters}
     result: list[str] = []
@@ -175,7 +176,7 @@ def description_lines(text: str | None, chapters: list[str] = ()) -> list[str]:
     return result
 
 
-def without_shared(lines: list[str], shared: set[str]) -> list[str]:
+def without_shared(lines: list[str], shared: Set[str]) -> list[str]:
     result: list[str] = []
     for line in lines:
         if line and _key(line) in shared:
@@ -190,7 +191,7 @@ def without_shared(lines: list[str], shared: set[str]) -> list[str]:
 class SharedLines:
     """Description lines that most of a playlist repeats, such as adverts."""
 
-    def __init__(self, known: list[str] = ()) -> None:
+    def __init__(self, known: Sequence[str] = ()) -> None:
         self.lines = list(known)  # as written, in order
         self.keys = {_key(line) for line in known}
         self._counts: Counter[str] = Counter()
