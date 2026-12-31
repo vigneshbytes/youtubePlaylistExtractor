@@ -44,14 +44,7 @@ function Install-Yt2md {
   $have = if (Test-Path $uv) { Invoke-Quietly $log { & $uv --version } } else { $null }
   if ("$have" -notlike "*$uvVersion*") {
     Write-Host "Getting the installer's helper (uv)"
-    $script = Join-Path $folder 'uv-installer.ps1'
-    try { Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/astral-sh/uv/releases/download/$uvVersion/uv-installer.ps1" -OutFile $script }
-    catch { Add-Content $log "$_"; throw (Explain $log) }
-    $env:UV_UNMANAGED_INSTALL = Join-Path $folder 'uv'
-    Invoke-Quietly $log { powershell -NoProfile -ExecutionPolicy Bypass -File $script } | Out-Null
-    $env:UV_UNMANAGED_INSTALL = $null
-    Remove-Item $script -ErrorAction SilentlyContinue
-    if (-not (Test-Path $uv)) { throw (Explain $log) }
+    Get-Uv $uvVersion $chip $uv $log
   }
 
   Write-Host 'Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two'
@@ -80,6 +73,28 @@ function Install-Yt2md {
     $answer = Read-Host 'Start now? Press Enter, or N to finish'
     if ($answer -notlike 'n*') { & $command }
   }
+}
+
+# One program, straight from its makers, and only when its fingerprint is right. To change the version, change both fingerprints.
+function Get-Uv($version, $chip, $uv, $log) {
+  $build = if ($chip -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+  $right = @{
+    x86_64  = '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
+    aarch64 = '8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404'
+  }[$build]
+  $zip = "$uv.zip"
+  New-Item -ItemType Directory -Force -Path (Split-Path $uv) | Out-Null
+  for ($try = 1; $true; $try++) {
+    try { Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/astral-sh/uv/releases/download/$version/uv-$build-pc-windows-msvc.zip" -OutFile $zip; break }
+    catch { Add-Content $log "$_"; if ($try -ge 3) { throw (Explain $log) }; Start-Sleep 3 }
+  }
+  $file = [IO.File]::OpenRead($zip)
+  try { $is = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($file)) -replace '-' } finally { $file.Dispose() }
+  if ($is -ne $right) { Remove-Item $zip; throw 'The download was changed or damaged on its way, so it was not used. Try again, or try another network.' }
+  Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+  $packed = [IO.Compression.ZipFile]::OpenRead($zip)
+  try { [IO.Compression.ZipFileExtensions]::ExtractToFile($packed.GetEntry('uv.exe'), $uv, $true) } finally { $packed.Dispose() }
+  Remove-Item $zip
 }
 
 # Programs that write to the error stream must not look like failures to the old PowerShell.

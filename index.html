@@ -110,22 +110,55 @@ progress:indeterminate::-moz-progress-bar { background: none; }
 @keyframes seek { from { background-position-x: -32%; } to { background-position-x: 132%; } }
 
 ol { margin: 0; padding: 0; list-style: none; counter-reset: n; }
-li { position: relative; counter-increment: n; border-bottom: 1px solid var(--line); }
-li a, .blank { position: relative; display: flex; gap: 12px; padding: 12px; }
-li a { text-decoration: none; overflow-wrap: anywhere; transition: background-color var(--ease); }
-li a::before, .blank::before { content: counter(n); flex: none; min-width: max(28px, calc(var(--digits, 1) * 1ch)); text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-li a.pending, li a.unknown { color: var(--muted); }
-li a:focus-visible { outline-offset: -2px; }
+#list li { position: relative; counter-increment: n; border-bottom: 1px solid var(--line); }
+#list a, .blank { position: relative; display: flex; gap: 12px; padding: 12px; }
+#list a { text-decoration: none; overflow-wrap: anywhere; transition: background-color var(--ease); }
+#list a::before, .blank::before { content: counter(n); flex: none; min-width: max(28px, calc(var(--digits, 1) * 1ch)); text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+#list .pending, #list .unknown { color: var(--muted); }
+#list a:focus-visible { outline-offset: -2px; }
 /* Opened videos get a short piece of playhead under their number. */
-li a.opened { color: var(--second); }
-li a.opened::after { content: ""; position: absolute; left: 20px; top: calc(14px + 1.25rem); width: 20px; height: 2px; background: var(--accent); }
-li.copied a { padding-right: 96px; }
+#list .opened { color: var(--second); }
+#list .opened::after { content: ""; position: absolute; left: 20px; top: calc(14px + 1.25rem); width: 20px; height: 2px; background: var(--accent); }
+#list .copied a { padding-right: 96px; }
 li.copied::before, li.copied::after { position: absolute; z-index: 1; top: 12px; right: 12px; font-size: .8125rem; color: var(--muted); pointer-events: none; }
 li.copied::before { top: 15px; right: calc(20px + 2.75rem); margin: 0; }
 li.copied::after { content: "Copied"; }
 .blank::after { content: ""; width: 48%; height: 8px; margin: 6px 0; border-radius: 4px; background: var(--raised); }
 .blank:nth-child(3n+2)::after { width: 64%; }
 .blank:nth-child(4n+3)::after { width: 36%; }
+
+/* Two tabs, by the address alone: #yt2md shows the second one, also without JavaScript. */
+.tabs { display: flex; gap: 24px; margin-bottom: 40px; border-bottom: 1px solid var(--line); }
+.tabs a { position: relative; padding: 12px 0; font-weight: 500; color: var(--second); text-decoration: none; transition: color var(--ease); }
+#yt2md:not(:target), main:has(#yt2md:target) #links { display: none; }
+main:not(:has(#yt2md:target)) .tabs a:first-child, main:has(#yt2md:target) .tabs a:last-child { color: var(--ink); }
+main:not(:has(#yt2md:target)) .tabs a:first-child::after, main:has(#yt2md:target) .tabs a:last-child::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--accent); }
+
+#yt2md { scroll-margin-top: 160px; line-height: 1.5rem; }
+#yt2md h2 { margin: 48px 0 12px; font-size: 1.25rem; line-height: 1.75rem; }
+#yt2md h3 { margin: 0; font-size: inherit; font-weight: 500; }
+#yt2md p { max-width: 65ch; margin: 0 0 12px; }
+#yt2md ul { margin: 0; padding-left: 20px; }
+#yt2md li { padding: 4px 0; }
+#yt2md details { margin-top: 12px; }
+#yt2md summary { font-size: inherit; color: var(--ink); }
+.lead { font-size: 1.0625rem; color: var(--second); }
+code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; font-size: .8125rem; }
+.file { margin: 16px 0 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.file figcaption { padding: 8px 16px; font-size: .8125rem; color: var(--second); border-bottom: 1px solid var(--line); }
+.file pre { margin: 0; padding: 16px; line-height: 1.375rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.setup { display: grid; gap: 24px; margin-bottom: 24px; }
+#yt2md .way p { display: block; }
+.setup .block { width: 100%; gap: 12px; padding: 16px; line-height: 1.375rem; }
+.setup code { font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
+.setup .state { font-weight: 500; }
+.scroll { overflow-x: auto; margin-bottom: 16px; }
+#yt2md table { width: 100%; border-collapse: collapse; }
+#yt2md th, #yt2md td { padding: 10px 16px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+#yt2md th { font-weight: 500; color: var(--second); }
+#yt2md td:last-child, #yt2md th:last-child { padding-right: 0; }
+#yt2md td:first-child { min-width: 9rem; }
+.sure { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 500; }
 
 footer { margin-top: 32px; font-size: .875rem; color: var(--muted); }
 footer a, noscript { color: var(--second); }
@@ -135,17 +168,20 @@ footer a, noscript { color: var(--second); }
   .block.quiet:enabled:hover { color: var(--ink); background: var(--line); }
   main:has(#copy:enabled) [type="submit"]:hover { background: var(--card); }
   button.link:hover { color: var(--ink); background: none; }
-  li a:hover { background: var(--raised); }
+  #list a:hover { background: var(--raised); }
+  .tabs a:hover { color: var(--ink); }
 }
 @media (max-width: 560px) { main { padding: 32px 16px; } h1 { font-size: 1.5rem; line-height: 1.75rem; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-@media (forced-colors: active) { progress, li a.opened::after { forced-color-adjust: none; --line: GrayText; --accent: Highlight; } }
+@media (forced-colors: active) { progress, #list .opened::after, .tabs a::after { forced-color-adjust: none; --line: GrayText; --accent: Highlight; } }
 /* YouTube's player has to be on screen to work within its rules; keep it out of the way. */
 #player iframe { position: fixed; z-index: 2; right: 16px; bottom: 16px; border: 0; border-radius: 12px; }
 </style>
 </head>
 <body>
 <main>
+  <nav class="tabs" aria-label="Tools"><a id="to-links" href="#">Playlist links</a><a id="to-yt2md" href="#yt2md">Transcripts with yt2md</a></nav>
+  <div id="links">
   <h1>YouTube Playlist Link Extractor</h1>
   <form id="form" novalidate>
     <label for="playlist">Paste a playlist link to get every video link in order</label>
@@ -183,7 +219,130 @@ footer a, noscript { color: var(--second); }
     </div>
     <ol id="list"></ol>
   </section>
-  <footer>Runs in your browser, with links straight from YouTube. <a href="https://github.com/vigneshbytes/youtubePlaylistExtractor">Source code</a></footer>
+  <footer>Runs in your browser, with links straight from YouTube. Want what is said in the videos, too? <a href="#yt2md">yt2md saves it as text</a>. <a href="https://github.com/vigneshbytes/youtubePlaylistExtractor">Source code</a></footer>
+  </div>
+
+  <article id="yt2md">
+    <h1>yt2md: YouTube videos as text files</h1>
+    <p class="lead">A free program for Windows and Linux. Give it a playlist, and you get one tidy text file for each video, with everything that is said in it. It sorts the files into folders, and puts them into SurfSense, where you can ask questions about them.</p>
+
+    <h2>What you get</h2>
+    <p>One file per video, named like the video. Your computer, SurfSense and other AI apps can all read it. It keeps the title, channel, link, chapters, description, date and tags, and leaves out timestamps, <code>[Music]</code> marks and repeated adverts.</p>
+    <figure class="file">
+      <figcaption>How plants make food.md</figcaption>
+      <pre># How plants make food
+
+A YouTube video by Open College.
+
+Source: https://www.youtube.com/watch?v=abcdefghijk
+
+## What a plant needs
+
+A plant makes its own food. It needs only three things: light, water and air.
+
+## Inside the leaf
+
+The work happens in the leaf, in tiny green parts called chloroplasts.</pre>
+    </figure>
+
+    <h2 id="setup">Set it up</h2>
+    <div class="setup">
+      <div class="way">
+        <h3>With your AI assistant</h3>
+        <button class="block" type="button" data-copy><code>Set up yt2md on this computer. Read https://vigneshbytes.github.io/youtubePlaylistExtractor/AGENTS.md and follow it. Ask me before you install anything.</code><span class="state" aria-live="polite">Copy the sentence</span></button>
+        <p>Paste it into an assistant that can run commands on your computer, such as Claude Code. It asks for your OK, installs yt2md, finds your SurfSense, and asks where to save your videos.</p>
+      </div>
+      <div class="way">
+        <h3>By yourself, on Windows 10 or 11</h3>
+        <button class="block quiet" type="button" data-copy><code>powershell -ExecutionPolicy Bypass -c "irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"</code><span class="state" aria-live="polite">Copy the line</span></button>
+        <p>Press the Windows key, type <code>cmd</code>, press Enter, paste the line and press Enter. After one to three minutes there is a yt2md icon on your desktop.</p>
+      </div>
+      <div class="way">
+        <h3>By yourself, on Linux</h3>
+        <button class="block quiet" type="button" data-copy><code>curl -LsSf https://vigneshbytes.github.io/youtubePlaylistExtractor/install.sh | sh</code><span class="state" aria-live="polite">Copy the line</span></button>
+        <p>Paste it into a terminal. Then open a new one and type <code>yt2md</code>.</p>
+      </div>
+    </div>
+    <p>It needs no administrator, no YouTube account and no API key. Everything goes into one folder of about 200 MB, and <code>yt2md uninstall</code> takes it away again. Your text files always stay.</p>
+
+    <h2>What to say to your assistant</h2>
+    <ul>
+      <li>“Here are my notes. Save every YouTube link in them, and tell me which ones are broken.”</li>
+      <li>“Save this playlist, and put weeks 1 to 4 into a folder each.”</li>
+      <li>“Make a workspace for my statistics course in SurfSense, with a folder for each week, and put these playlists into it.”</li>
+      <li>“My SurfSense folders are a mess. Suggest a better order, then rearrange them.”</li>
+      <li>“What do my lectures say about gradient descent?”</li>
+    </ul>
+
+    <h2>What it can do</h2>
+    <div class="scroll">
+    <table>
+      <thead><tr><th scope="col">You want to</th><th scope="col">Type, or let your assistant type</th></tr></thead>
+      <tbody>
+        <tr><td>Save a playlist or a video</td><td><code>yt2md "LINK"</code></td></tr>
+        <tr><td>Save only the first 5 videos</td><td><code>yt2md "LINK" --limit 5</code></td></tr>
+        <tr><td>Find the broken links in a text</td><td><code>yt2md check "TEXT"</code></td></tr>
+        <tr><td>See how far it is</td><td><code>yt2md status</code></td></tr>
+        <tr><td>Go on after a stop</td><td><code>yt2md resume</code></td></tr>
+        <tr><td>Sort files into folders</td><td><code>yt2md move "TITLE" --to "Maths/Week 1"</code></td></tr>
+        <tr><td>Make a workspace in SurfSense</td><td><code>yt2md surfsense workspace "Maths 2026"</code></td></tr>
+        <tr><td>Make folders in it</td><td><code>yt2md surfsense mkdir "Week 1" "Week 2"</code></td></tr>
+        <tr><td>Put files into them</td><td><code>yt2md surfsense add "FILE OR FOLDER" --to "Week 1"</code></td></tr>
+        <tr><td>Move or rename what is there</td><td><code>yt2md surfsense move "Old" --to "Archive"</code></td></tr>
+        <tr><td>Search in all your texts</td><td><code>yt2md surfsense search "neural network"</code></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>Always put quotes around links. Many changes at once, from a plan that is checked before anything moves, and every other command: <a href="https://github.com/vigneshbytes/youtubePlaylistExtractor#3-use-it-any-time">the manual</a>.</p>
+
+    <h2>Good to know</h2>
+    <ul>
+      <li><strong>It takes its time, on purpose.</strong> About 25 seconds for each video: 4 minutes for 10 videos, 40 minutes for 100. Slow requests are what keeps YouTube friendly.</li>
+      <li><strong>YouTube can still say no for a while.</strong> Then yt2md waits 10 minutes or longer and goes on by itself. Leave it running. It never tries to get around a refusal.</li>
+      <li><strong>Stop whenever you like.</strong> Press Ctrl + C, or switch the computer off. What is saved stays saved, and it goes on where it was.</li>
+      <li><strong>It stays on your computer.</strong> yt2md asks YouTube for the videos, never signs in there, and sends your files nowhere.</li>
+      <li><strong>In SurfSense it deletes nothing.</strong> A new workspace shows up there after you close and open SurfSense once.</li>
+      <li><strong>Only videos with captions.</strong> The text comes from YouTube's captions. Automatic ones get names and formulas wrong.</li>
+      <li><strong>For your own study.</strong> The words belong to the people who said them, and YouTube's terms restrict automated access, so using this is your own decision.</li>
+    </ul>
+
+    <h2 id="sure">How stable is it?</h2>
+    <p>How likely it is that installing it and using it every day just works. These are estimates from what was tested, not measurements. They leave out refusals by YouTube, about which nobody can promise anything.</p>
+    <div class="scroll">
+    <table>
+      <thead><tr><th scope="col">System</th><th scope="col">Sure</th><th scope="col">Why</th></tr></thead>
+      <tbody>
+        <tr><td>Windows 11</td><td class="sure">93%</td><td>Every change is tested on it automatically, and version 0.4.0 passed 33 of 33 checks on a real laptop, with real videos and SurfSense</td></tr>
+        <tr><td>Windows 10</td><td class="sure">80%</td><td>The same program, but nobody has tried it there yet</td></tr>
+        <tr><td>Ubuntu</td><td class="sure">85%</td><td>Installing and all tests run on it, but not yet with SurfSense on a real computer</td></tr>
+        <tr><td>Other Linux</td><td class="sure">70%</td><td>Installing was tested on Debian and Fedora. Alpine does not work</td></tr>
+        <tr><td>macOS</td><td class="sure">40%</td><td>It worked with version 0.2.0. It is not supported, and not tested any more</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h2>When something goes wrong</h2>
+    <p>Type <code>yt2md doctor</code> first. It repairs most things by itself.</p>
+    <div class="scroll">
+    <table>
+      <thead><tr><th scope="col">You see</th><th scope="col">Do this</th></tr></thead>
+      <tbody>
+        <tr><td><code>yt2md</code> is not recognized</td><td>Close the terminal and open a new one, or use the icon on the desktop</td></tr>
+        <tr><td>YouTube asked us to slow down</td><td>Nothing, it goes on by itself. If it gave up after almost two hours, type <code>yt2md resume</code> some hours later</td></tr>
+        <tr><td>Many videos fail at once</td><td><code>yt2md update</code>. YouTube changed something, and there is probably a fix</td></tr>
+        <tr><td>SurfSense is not open</td><td>Open it, wait for its window, and do the same again</td></tr>
+        <tr><td>The installer is blocked</td><td>An antivirus or your workplace blocks it. Ask whoever looks after the computer</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <footer>
+      <a href="https://github.com/vigneshbytes/youtubePlaylistExtractor#yt2md">The whole manual</a> ·
+      <a href="https://github.com/vigneshbytes/youtubePlaylistExtractor/blob/main/AGENTS.md">For AI assistants</a> ·
+      <a href="https://github.com/vigneshbytes/youtubePlaylistExtractor/blob/main/CHANGELOG.md">What is new</a> ·
+      <a href="https://github.com/vigneshbytes/youtubePlaylistExtractor/issues">Report a problem</a>
+    </footer>
+  </article>
   <div id="player"></div>
 </main>
 
@@ -198,6 +357,7 @@ const watchUrl = id => `${YT}/watch?v=${id}`;
 let links = [];
 let playlist = { id: '', sets: [] }; // the list on screen, cut into sets
 let current; // AbortController of the running extraction
+let asked = ''; // the playlist of the running or last extraction
 
 // Storage can be blocked; everything still works without it.
 const store = {
@@ -526,6 +686,7 @@ $('form').addEventListener('submit', async event => {
   const { signal } = current = new AbortController();
   const listId = parsePlaylistId($('playlist').value);
   const key = $('key').value.trim();
+  asked = '';
   renderBlank('Videos');
   $('playlist').removeAttribute('aria-invalid');
   if (!listId) {
@@ -538,13 +699,16 @@ $('form').addEventListener('submit', async event => {
   if (!navigator.onLine) return setStatus('You are offline. Reconnect and try again.', true);
 
   store.set('ytpe.key', $('remember').checked ? key : '');
+  asked = listId;
   history.replaceState(null, '', `#list=${listId}`); // reload or share to get the same list
+  $('to-links').href = `#list=${listId}`;
   setStatus('');
   renderBlank('Reading playlist', true);
   try {
     await extract(listId, key, signal);
   } catch (error) {
     if (signal.aborted) return;
+    asked = '';
     renderBlank('Videos');
     if (error.cause === 'playlist') $('playlist').setAttribute('aria-invalid', 'true');
     setStatus(error.message, true);
@@ -580,14 +744,33 @@ $('copy').addEventListener('click', async () => {
   setTimeout(() => { $('copy-label').textContent = 'Copy all links'; }, 2000);
 });
 
+// Install lines and the sentence for an assistant: what is copied is exactly what is shown.
+for (const button of document.querySelectorAll('[data-copy]')) {
+  const state = button.querySelector('.state'), label = state.textContent;
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(button.querySelector('code').textContent);
+      state.textContent = 'Copied';
+    } catch {
+      state.textContent = 'Copy was blocked, select the text instead';
+    }
+    setTimeout(() => { state.textContent = label; }, 2000);
+  });
+}
+
 $('key').value = store.get('ytpe.key');
 $('remember').checked = Boolean($('key').value);
 
 renderBlank('Videos');
 
+const title = document.title;
 function openFromAddress() {
+  const second = location.hash === '#yt2md';
+  document.title = second ? 'yt2md: YouTube videos as text files' : title;
+  $(second ? 'to-yt2md' : 'to-links').setAttribute('aria-current', 'page');
+  $(second ? 'to-links' : 'to-yt2md').removeAttribute('aria-current');
   const listId = parsePlaylistId(location.hash);
-  if (!listId) return;
+  if (!listId || listId === asked) return; // only back from the other tab
   $('playlist').value = `${YT}/playlist?list=${listId}`;
   $('form').requestSubmit();
 }

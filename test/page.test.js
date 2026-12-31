@@ -300,3 +300,58 @@ test('fits a small phone without sideways scrolling', async t => {
   await settled(page);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
+
+const readme = readFileSync(join(__dirname, '..', 'README.md'), 'utf8');
+
+test('the second tab is about yt2md, and going back keeps the list', async t => {
+  const page = await open(t);
+  let players = 0;
+  page.on('request', request => { players += request.url().includes('/embed/'); });
+  assert.ok(await page.isVisible('#playlist') && !await page.isVisible('#yt2md'));
+  await submit(page, PL);
+  await settled(page);
+  await page.click('#to-yt2md');
+  assert.ok(await page.isVisible('#yt2md h1') && !await page.isVisible('#playlist'));
+  assert.equal(await page.getAttribute('#to-yt2md', 'aria-current'), 'page');
+  assert.match(await page.title(), /^yt2md/);
+  assert.ok(await page.locator('#to-links').evaluate(tab => tab.getBoundingClientRect().top >= 0)); // the tabs stay in sight
+  await page.click('#to-links');
+  assert.ok(await page.isVisible('#playlist') && !await page.isVisible('#yt2md'));
+  assert.equal((await rows(page)).length, 3);
+  await page.goBack();
+  assert.ok(await page.isVisible('#yt2md h1'));
+  await page.goBack();
+  assert.equal(await page.getAttribute('#to-links', 'aria-current'), 'page');
+  assert.equal(await page.title(), 'YouTube Playlist Link Extractor');
+  await page.waitForTimeout(300);
+  assert.equal(players, 1); // the playlist was not asked for again
+  assert.deepEqual(page.problems, []);
+});
+
+test('the install lines are copied as the manual has them', async t => {
+  const page = await open(t, { hash: '#yt2md' });
+  const buttons = page.locator('#yt2md [data-copy]');
+  assert.equal(await buttons.count(), 3);
+  for (let i = 0; i < 3; i++) {
+    await buttons.nth(i).click();
+    const copied = await page.evaluate(() => window.copied);
+    assert.ok(readme.split('\n').includes(copied), copied);
+    assert.match(await buttons.nth(i).innerText(), /Copied/);
+  }
+});
+
+test('both tabs work without JavaScript', async t => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await page.goto(base);
+  assert.ok(await page.isVisible('#playlist') && !await page.isVisible('#yt2md'));
+  await page.click('#to-yt2md');
+  assert.ok(await page.isVisible('#yt2md h1') && !await page.isVisible('#playlist'));
+});
+
+test('the second tab fits a small phone', async t => {
+  const page = await open(t, { hash: '#yt2md' });
+  await page.setViewportSize({ width: 320, height: 640 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+});

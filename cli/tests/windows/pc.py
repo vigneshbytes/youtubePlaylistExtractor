@@ -277,7 +277,7 @@ def main(address: str, source: str, videos: int, work: Path) -> None:
                 note(f"exit code {t.end(60)}")
                 done = tool("status", "--json")
                 note(done.stdout.strip()[-400:])
-                assert json.loads(done.stdout.splitlines()[0])["saved"] == videos + 1
+                assert next(e for e in map(json.loads, done.stdout.splitlines()) if e["event"] == "run")["saved"] == videos + 1
 
         else:
             skipped.extend(["Automatic captions and the backup tool, with the real YouTube", "Ctrl+C in the middle, then going on where it stopped"])

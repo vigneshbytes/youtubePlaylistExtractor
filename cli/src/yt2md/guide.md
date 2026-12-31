@@ -31,11 +31,12 @@ Decide the structure yourself when the person leaves it to you: look at what is 
    messages for people go to standard error.
 2. Always put quotes around links and folders.
 3. Saving takes about 25 seconds for each video, with pauses on purpose, also between one command and the next. Give all
-   links in one command, start it **in the background**, and look with `yt2md status --json` whenever you want. After a refusal by
-   YouTube it waits 10 to 60 minutes by itself, and starting it again does not shorten that. Do not stop it, do not start a
+   links in one command, start it **in the background**, and look with `yt2md status --limit 1 --json` whenever you want: the first line is what
+   it does now, the second its progress. After a refusal by YouTube it waits 10 to 60 minutes by itself, and starting it again does not shorten that
+   (`rest_left` in the first line says how many seconds are left). Do not stop it, do not start a
    second one, and use no VPN, proxy or cookies to get around it. Everything else works meanwhile, except `move`, `rename`,
    `organize` and `rebuild` for files on the computer (`busy`).
-4. The last line of every command has `next`: what can be done now, with the command in `run`. Words in capitals in it, such as `N`,
+4. The last line of nearly every command has `next`: what can be done now, with the command in `run`. Words in capitals in it, such as `N`,
    `ITEM` or `FOLDER`, are yours to fill in. These are proposals: what the person asked for comes first. An `error` line has a
    `kind`, which never changes, a `message` to pass on, and `next` too.
 5. Ask the person before: saving more than 200 videos (`--all`), adding many files to SurfSense, rearranging what the person
@@ -50,7 +51,7 @@ Decide the structure yourself when the person leaves it to you: look at what is 
 yt2md check "TEXT THE PERSON GAVE YOU" --json          which links are in it, which work, what they are called
 yt2md "LINK" "LINK" --yes --json                       save them, playlists with all their videos (in the background)
 yt2md "LINK" --limit 2 --yes --json                    save only the first 2 videos of a playlist
-yt2md status --json                                    how far it is, what it is doing, how long it still takes
+yt2md status --limit 1 --json                          how far it is, what it is doing, how long it still takes
 yt2md files --json                                     what was saved: code, title, path, and whether SurfSense has it
 yt2md surfsense tree --json                            which folders and sources SurfSense has
 yt2md surfsense organize plan.json --wait --json       put files and sources where you decided
@@ -139,6 +140,8 @@ yt2md surfsense organize plan.json --workspace 5 --wait --json
 - SurfSense's window lists a **new workspace only after SurfSense was closed and opened again**. Ask the person to do that once, at the end.
   It can be filled before that. New folders and files in a workspace show up by themselves.
 - When SurfSense is closed, the changing commands end with code 6 and `surfsense_closed`. Ask the person to open it, then do the same again.
+- `surfsense_busy` means it is open, but gave no answer in time, mostly because it is reading many files. Wait a few minutes. The last change may have been
+  made all the same, so look with `yt2md surfsense tree --json` before you repeat it.
 - `organize` says where things **should be**. A file that SurfSense has in another folder is moved from there, not added twice. `add` never
   moves: it says `elsewhere`, and `next` has the command to move it. `--again` adds a second copy.
 - Paths in a command or plan mean the folders as they are **before** it. `--to "."` is the top, the Library.
@@ -164,18 +167,19 @@ yt2md surfsense organize plan.json --workspace 5 --wait --json
 | `video` | saving | `id`, `title`, `result`, `reason`, `file`, `done`, `to_do`, `percent`, `seconds_left` |
 | `wait`, `alive` | saving | why and how long it waits; `alive` comes every minute meanwhile |
 | `end` | saving | `code`, `saved`, `left`, `missing`, `folder` |
-| `now`, `run` | `status` | `now`: `doing` (null when nothing runs), `done`, `to_do`, `seconds_left`, `wait_left`. `run`: one for each playlist |
+| `now`, `run`, `status` | `status`, `status r3`, `status --limit 1` | `now`: `doing` (null when nothing runs), `done`, `to_do`, `seconds_left`, `wait_left`, `rest_left`. `run`: one for each playlist, newest first. `status`: `runs`, `unfinished` |
 | `file`, `files`, `organized` | `files`, `move`, `rename`, `organize` | `video`, `title`, `language`, `file`, `was`, `folder`, `surfsense`; `moved`, `empty` |
 | `workspace` | `surfsense workspace` | `id`, `name`, `result`: `made` or `already_there` |
 | `folder`, `source`, `tree` | `surfsense tree` | `id`, `path`; `title`, `folder`, `status`, `file` |
 | `folder`, `source`, then `mkdir`, `added`, `moved`, `renamed` or `organized` | the changing `surfsense` commands | `result`, `was`; at the end `folders_made`, `folders_moved`, `moved`, `added`, `already_there`, `elsewhere`, `stayed`, `refused`, `empty` |
 | `hit`, `search` | `surfsense search` | `id`, `title`, `folder`, `times`, `inside`, `excerpt`; `words` |
-| `error` | any | `code`, `kind`, `message`; `changed`, when something had been changed before it |
+| `doctor`, `updated`, `nothing_to_do` | `doctor`, `update`, `resume` | `ok`, `problems`; `changed`; no fields |
+| `error` | any, also for a wrong option | `code`, `kind`, `message`; `changed`, when something had been changed before it. `stopped` is the kind after Ctrl+C |
 
 ## Exit codes
 
 0 all done. 1 unexpected: run `yt2md update`, then `yt2md resume`. 2 the command or a link cannot be used: read the message. 3 done, but something is
 missing, broken or was left out: read the lines. 4 YouTube refuses: tell the person, try again in some hours, do not loop. 5 a
-problem on this computer: `yt2md doctor`. 6 SurfSense is not open. 130 stopped.
+problem on this computer, or a busy SurfSense: read the message, then `yt2md doctor`. 6 SurfSense is not open. 130 stopped.
 
 Everything else, also for people: https://github.com/vigneshbytes/youtubePlaylistExtractor#yt2md

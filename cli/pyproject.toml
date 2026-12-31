@@ -15,7 +15,7 @@ dependencies = [
 yt2md = "yt2md.cli:entry"
 
 [dependency-groups]
-dev = ["pytest>=8", "pywinpty>=3; sys_platform == 'win32'"]
+dev = ["pytest>=8", "ruff", "mypy", "types-requests", "pywinpty>=3; sys_platform == 'win32'"]
 
 [build-system]
 requires = ["hatchling"]

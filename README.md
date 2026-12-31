@@ -7,12 +7,22 @@ Two free tools for YouTube playlists:
 | **[Playlist page](https://vigneshbytes.github.io/youtubePlaylistExtractor/)** | Every video link, copied all at once or in sets of 20 | In your browser, nothing to install |
 | **[yt2md](#yt2md)** | One clean `.md` file per video, with transcript, chapters and description, filed in folders and put into SurfSense | On your Windows or Linux computer, by you or your AI assistant |
 
+New here? [The second tab of the page](https://vigneshbytes.github.io/youtubePlaylistExtractor/#yt2md) says in two minutes what yt2md is. This is the manual.
+
 # yt2md
 
 > **The quickest start:** let your AI assistant set it up. Give it [the sentence below](#with-your-ai-assistant).
->
-> **Preview.** Tested on clean Windows and Linux machines, and with real videos and the real SurfSense on one
-> Windows 11 laptop. See [what is tested and what is not](#7-what-is-tested-and-what-is-not).
+
+| You want to | Read |
+|---|---|
+| Know what the files look like | [What it saves](#what-it-saves) |
+| Install it | [1. Install once](#1-install-once) |
+| Save a first playlist | [2. Use it for the first time](#2-use-it-for-the-first-time) |
+| Look up a command | [3. Use it any time](#3-use-it-any-time), also [with SurfSense](#with-surfsense) |
+| Get it going again | [4. If something goes wrong](#4-if-something-goes-wrong) |
+| Know the limits | [5. Good to know](#5-good-to-know), [7. How stable it is](#7-how-stable-it-is) |
+| Write a script, or see how it works | [6. Full reference](#6-full-reference-for-scripts-ai-assistants-and-the-curious) |
+| Know what is new | [CHANGELOG.md](CHANGELOG.md) |
 
 ## What it saves
 
@@ -76,7 +86,7 @@ computer's name, serial numbers or network addresses.
 An AI assistant that can run commands on your computer can do this for you: see [With your AI assistant](#with-your-ai-assistant).
 
 You need Windows 10 or 11, or Linux (64-bit), 1 GB of free disk space and an internet
-connection. [Some systems are better tested than others](#7-what-is-tested-and-what-is-not).
+connection. [Some systems are better tested than others](#7-how-stable-it-is).
 You do **not** need Python, an admin password or a
 YouTube account. The installer adds whatever is missing, in its own folder.
 
@@ -192,7 +202,7 @@ or begin with "Run `yt2md guide` and follow it."
 | Continue after stopping | `yt2md resume` |
 | Save somewhere else | `yt2md "LINK" --out "D:\Study"` |
 | Save into folders of my own | `yt2md "LINK" --folder "Maths/Week 1"` |
-| See what is running, and what is missing | `yt2md status` |
+| See what is running, and what is missing | `yt2md status`, or `yt2md status r3` for one playlist |
 | See every file I saved | `yt2md files` |
 | Get that list as a file | `yt2md files --write "list.txt"` |
 | File some of them in a folder | `yt2md move "TITLE" "TITLE" --to "Week 2"` |
@@ -242,7 +252,8 @@ yt2md never deletes anything in SurfSense.
 **Always put quotes around a link you type after `yt2md`.** Links contain `&` and `?`,
 which terminals treat as commands. Links pasted when yt2md asks need no quotes.
 
-**To stop,** press **Ctrl + C** once: it finishes the current video and saves its place.
+**To stop,** press **Ctrl + C**. While it saves, it finishes the current video first and keeps its place; press it twice to stop at once.
+Everywhere else it stops at once.
 
 **Playlist got new videos?** Run it again with the same link. Only the new ones are fetched. Add them to SurfSense the
 same way again, too: files it already has are not added twice.
@@ -260,9 +271,11 @@ Run `yt2md doctor` first. It fixes most problems.
 | Cannot write to this folder | Choose another folder, such as Downloads |
 | No captions | The video has none, so there is nothing to save. `yt2md status` lists it |
 | SurfSense is not open | Open it, wait for its window, and do the same again |
+| SurfSense is open, but gave no answer | It is busy with reading files. Wait a few minutes, look what is there with `yt2md surfsense tree`, then go on |
+| A file cannot be moved | Another program has it open. Close it there. Nothing of it was moved |
 | yt2md is open | Close its window, then paste the install line again |
 | The installer is blocked | Your antivirus or workplace blocks it. Ask whoever manages the computer |
-| No internet, but the browser works | Turn off the VPN, or try another network |
+| No internet, but the browser works | Turn off the VPN, or try another network. An antivirus or a company that looks into secure connections should be no problem |
 
 Still stuck? [Open an issue](https://github.com/vigneshbytes/youtubePlaylistExtractor/issues)
 and paste what `yt2md doctor` shows. It names no person, computer or address.
@@ -293,7 +306,7 @@ output means. The same text is [here](cli/src/yt2md/guide.md). In short:
 1. Run it on the **user's own computer**. YouTube blocks most cloud servers. A shell that was open before the installation does not know
    the word `yt2md`: use the full path, `%LOCALAPPDATA%\yt2md\bin\yt2md.exe` or `~/.local/share/yt2md/bin/yt2md`.
 2. Put `--json` behind every command, and `--yes` behind saving. Each command ends with `next`: what can be done now.
-3. A run takes about 25 seconds per video, and waits up to an hour when YouTube refuses. Run it in the background and look with `yt2md status --json`.
+3. A run takes about 25 seconds per video, and waits up to an hour when YouTube refuses. Run it in the background and look with `yt2md status --limit 1 --json`.
    Do not stop it because it is quiet, and never run two. A playlist link saves all its videos, `--limit N` only the first N.
 4. On exit code 4, tell the user and stop. On code 6, ask them to open SurfSense.
 5. Ask the user before installing, before `--all` on more than 200 videos, before adding many files to SurfSense, and before `rebuild` or `uninstall`.
@@ -307,7 +320,7 @@ output means. The same text is [here](cli/src/yt2md/guide.md). In short:
 | `yt2md "LINK" [options]` | Saves a playlist or video. Any text with links in it may be given; with several, broken ones are left out and named | Yes |
 | `yt2md check "TEXT"` | Finds the links in a text and says which ones work, with their titles | One small request for each link |
 | `yt2md resume [RUN]` | Continues an unfinished run, the newest by default. With none, tries failed videos again | Yes |
-| `yt2md status` | What is running right now, also from another window. Then every run, its number and progress, and the videos that could not be saved | No |
+| `yt2md status [RUN ...]` | What is running right now, also from another window, and how long YouTube is still left alone after a refusal. Then every run, or only these, with its number and progress, and the videos that could not be saved | No |
 | `yt2md files [ITEM ...]` | Lists saved files, and where SurfSense has them | No |
 | `yt2md move ITEM ... --to "A/B"` | Files saved files in a folder, which is made next to them, or in `--out`. A folder is moved with the folders in it, as far as they hold `.md` files, and a playlist goes on in the new place | No |
 | `yt2md rename FOLDER "NAME"` | Another name for a folder on the computer. Files keep the title of their video | No |
@@ -338,7 +351,7 @@ An `ITEM` is a file, a folder, a run such as `r3`, a video's code or link, or a 
 | `--file FILE` | | Reads the text or the plan from a file. `-` in place of a text reads what is piped in |
 | `--offline` | off | For `check`: looks only at the form of the links |
 | `--lang CODE` | spoken language | Another caption language, such as `hi`, if the video has it. For videos saved before, it makes a second file |
-| `--limit N` | none | Only the first N videos not saved yet, of each playlist. For `surfsense search`: at most N results |
+| `--limit N` | none | Only the first N videos not saved yet, of each playlist. For `surfsense search`: at most N results. For `status`: only the newest N runs |
 | `--all` | off | Confirms a run of more than 200 videos. Remembered, so `resume` does not need it again |
 | `--video` / `--playlist` | asks | What to take when a link names both |
 | `--retry-skipped` | off | Also tries `skipped` videos (private, deleted and so on) and `listed` ones (no captions) again |
@@ -361,11 +374,11 @@ Watch Later, Liked videos, private playlists, other websites.
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | Everything that could be fetched was saved, or there was nothing new | Nothing. Videos known to be private or deleted are still named in `missing` |
-| 1 | Something unexpected: five videos in a row failed the same way, or yt2md itself failed | `yt2md update`, then `yt2md resume`. If it happens again, open an issue |
+| 1 | Something unexpected: five videos in a row failed the same way, also of several links, or yt2md itself failed | `yt2md update`, then `yt2md resume`. If it happens again, open an issue |
 | 2 | Link or option not usable, or a choice is needed | Correct it; the message says how |
 | 3 | Finished, but something is missing: a video, a broken link, a file SurfSense did not take, or nothing was found | Read the reasons |
 | 4 | YouTube is refusing requests | Wait some hours, then `yt2md resume` |
-| 5 | Problem on this computer: folder, disk, missing part, no internet | `yt2md doctor` |
+| 5 | Problem on this computer: folder, disk, missing part, no internet, a busy SurfSense | Read the message, then `yt2md doctor` |
 | 6 | SurfSense is not open | Open it, and do the same again. Saved files are safe |
 | 130 | Stopped by the user | `yt2md resume` |
 
@@ -398,13 +411,16 @@ Watch Later, Liked videos, private playlists, other websites.
   fifth, or at the end.
 - **`--dry-run`** gives `start`, with the expected time in `seconds_estimate`, and a `video` line for
   each video it would fetch.
-- **`status`** gives `now` first, with `doing` (null when nothing runs) and the progress of the run. Then one `run` per playlist, with the counts of `end`, the `folder`, and `finished`:
-  true once every video was tried, even if some failed.
-- **`doctor`** gives `ok`, `system`, `parts` with versions, `problems`, and `on_path`: whether new
+- **`status`** gives `now` first, with `doing` (null when nothing runs), the progress of the run, and `rest_left`: the seconds YouTube is still left alone after a refusal.
+  Then one `run` per playlist, newest first, with the counts of `end`, the `folder`, and `finished`: true once every video was tried, even if some failed. At the end
+  `status`, with the number of `runs` and of `unfinished` ones.
+- **`error`** has a `kind`, which stays the same in every version. A command stopped with Ctrl+C ends with the kind `stopped`, and `changed` says how much had been done.
+- **`doctor`** gives `ok`, `system`, `parts` with versions, `problems`, `repaired`, `ytdlp_age_days`, and `on_path`: whether new
   terminals know the command (null when yt2md was not set up by its installer).
+- **`update`** gives `updated`, with what `changed`.
 - **`rebuild`** gives `written`, `kept` (files the user edited) and `lost` (saved data is gone).
 
-Every command accepts `--json`, except `update` and `uninstall`. The lines are plain ASCII: any other letter is written as `\u0917`, which every JSON
+Every command accepts `--json`, and a wrong option is answered in JSON, too. The lines are plain ASCII: any other letter is written as `\u0917`, which every JSON
 reader turns back. A Windows PowerShell would break the letters themselves.
 
 ### How it works inside
@@ -426,7 +442,7 @@ another language for any other title. `--lang` always decides.
 **Tried again on a later run:** `failed` and `later` videos always, `listed` ones after 7 days,
 `skipped` ones only with `--retry-skipped`. Saved videos never.
 
-**Asking YouTube:** one yt-dlp session for a whole run, with yt-dlp's own default settings and its `sleep`
+**Asking YouTube:** one yt-dlp session for all links of a command, with yt-dlp's own default settings and its `sleep`
 preset, which its authors made for many videos: 0.75 s between requests, 5 s before captions, and 10 to 20 s
 between videos. The pause also counts from one run to the next, so many small runs ask no faster than a big one. How often a failed request is repeated is yt-dlp's choice too. When an update of yt-dlp
 changes these, yt2md follows. For each video there are 3 requests: its page, its basic data, its captions.
@@ -437,12 +453,18 @@ yt-dlp's requests that prepare a video's file for downloading are switched off.
 | Problem | Reaction |
 |---|---|
 | One request fails | yt-dlp tries again, as it always does |
-| YouTube refuses | yt-dlp has no answer to this, so yt2md waits 10 minutes and goes on. If it is refused again before one more video is saved, it waits 30 minutes, then an hour. Then it stops with code 4. After every refusal the pauses between videos double, up to 80 to 160 s, also for runs in the 6 hours after it |
+| YouTube refuses: "not a bot", "too many requests", also for the captions only | yt-dlp has no answer to this, so yt2md waits 10 minutes and goes on. If it is refused again before one more video is saved, it waits 30 minutes, then an hour. Then it stops with code 4. After every refusal the pauses between videos double, up to 80 to 160 s, also for runs in the 6 hours after it |
 | Stopped and started again while it waits, or within an hour after code 4 | Waits for the rest of that time before it asks YouTube anything |
 | Internet lost | Waits up to 30 minutes, then stops with code 5 |
 | Disk full or folder gone | Asks a person what to do; with `--yes` stops with code 5 |
 | The backup tool is refused | That video fails, the run goes on without the backup |
 | 5 videos in a row fail for the same unknown reason | Stops with code 1 and suggests `yt2md update` |
+| A secure connection is opened on its way, by an antivirus or a company | yt-dlp first trusts only its own list of certificates. When that fails, it is started again with those of the computer, as browsers use them |
+| A new yt-dlp has renamed its `sleep` preset | The pauses named above are used |
+| Links are only checked, and YouTube does not answer twice in a row | The rest is not looked up, and called `unsure` |
+| SurfSense is too busy to answer | A question is asked three times, 30 seconds each. A change is sent once, and the message says to look before repeating it |
+| A new SurfSense has changed its database | It is noticed before anything is read, and the copies are read instead |
+| Another program has a file open that should be moved | Tried for 5 seconds. Then it stays where it is, whole |
 
 **How the text is cleaned:** repeated caption lines, `[Music]` and similar marks, speaker
 arrows and broken lines are removed. Paragraphs of 80 to 180 words are formed from the
@@ -473,7 +495,7 @@ Inside: `runs/` (progress, and the folder you chose), `memory.json` (what you le
 their times, and details), `youtube.json` (when YouTube was last asked, and whether it refused), `logs/` (the last 30 saving runs, and `commands.log` for everything else), and the tool with its own Python. About
 200 MB in all. The variable `YT2MD_HOME` moves it to another, new folder. Nothing but `.md` files is put in the output folder.
 
-**Installing** gets [uv](https://docs.astral.sh/uv/) from GitHub into that folder, uv gets Python from
+**Installing** gets [uv](https://docs.astral.sh/uv/) from GitHub into that folder (on Windows only when its fingerprint is right), uv gets Python from
 GitHub and the packages from PyPI, and `bin/` in that folder is added to the user's PATH. Nothing else
 on the computer changes, apart from the shortcut. `yt2md uninstall --yes` undoes it and keeps `runs/`
 and `raw/`.
@@ -514,23 +536,23 @@ so ask in the language of the lecture.
 [youtube-transcript-api](https://github.com/jdepoix/youtube-transcript-api),
 [Rich](https://github.com/Textualize/rich) for the screen, and
 [uv](https://docs.astral.sh/uv/) for installing. The code is in
-[`cli/`](cli), and the plans from before it was built in [`docs/`](docs).
+[`cli/`](cli), what changed in [CHANGELOG.md](CHANGELOG.md), and the plans from before it was built in [`docs/`](docs).
 
-## 7. What is tested and what is not
+## 7. How stable it is
 
-Tested means: by automatic checks on clean, temporary cloud computers, unless it says otherwise.
+How likely it is that installing it and using it every day just works. These are estimates from what was tested, not measurements. They leave out refusals
+by YouTube, about which nobody can promise anything.
 
-| System | What was tested | How sure |
+| System | Sure | Why |
 |---|---|---|
-| **Windows 11** on ARM chips | All of the tool's tests in a real console. Then a person's whole path: the install line in Command Prompt and PowerShell, with scripts forbidden as on a new computer, questions, the desktop shortcut, updating, removing, and nothing left behind | Best tested |
-| **Windows Server 2025** on Intel and AMD chips, a close relative of Windows 11 | The same, also a full disk and a drive pulled out | Best tested |
-| **Ubuntu 26.04** | Installing from bash, zsh and fish, updating, removing, and all of the tool's tests | Best tested |
-| **Ubuntu 24.04** | Installing on an ARM computer from bash, zsh and fish, updating, removing. All of the tool's tests, on an Intel one | Very well tested |
-| **Debian 12, Fedora 45** | Installing, and `yt2md doctor` | Installing works |
-| **Windows 11** on an AMD laptop at home, with Windows Defender on | Everything, with real videos and the real SurfSense, run by an AI assistant: 33 checks, all passed, with version 0.4.0 | Well tested |
-| **Windows 10**, other Linux, Linux inside Windows (WSL) | Nothing | Should work, but unknown |
-| macOS | It worked with version 0.2.0. It is not tested any more | Not supported |
-| Alpine and other musl Linux, 32-bit computers, Windows 10 on ARM, phones and tablets | | Does not work |
+| **Windows 11** | **93%** | All of the tool's tests, and a person's whole path: the install line in Command Prompt, PowerShell and Git Bash, with scripts forbidden as on a new computer, questions, the desktop shortcut, updating, removing, and nothing left behind. On every change, on ARM chips, and on Windows Server 2025 with Intel and AMD chips, also with a full disk and a drive pulled out. On an AMD laptop at home with Windows Defender, an AI assistant tried everything with real videos and the real SurfSense: 33 checks, all passed, with version 0.4.0 |
+| **Windows 10** | **80%** | The same program, but nobody has tried it there yet. On ARM chips it does not work |
+| **Ubuntu** | **85%** | On 24.04 and 26.04: installing from bash, zsh and fish, updating, removing, and all of the tool's tests. Not yet on a real desktop with SurfSense |
+| **Other Linux** | **70%** | Debian 12 and Fedora 45: installing, and `yt2md doctor`. Linux inside Windows (WSL) and others: not tried. Alpine and other musl systems do not work |
+| **macOS** | **40%** | It worked with version 0.2.0. It is not supported, and not tested any more |
+| 32-bit computers, phones and tablets | | Does not work |
+
+The parts, whatever the system: finding links and making the text files 97%, sorting files on the computer 95%, SurfSense 2.4.0 90%, a newer SurfSense 70%.
 
 **With the real YouTube.** It refuses most cloud machines, where the tests run, so this is only
 partly seen:
@@ -541,11 +563,13 @@ partly seen:
   although the pauses now also hold from one run to the next: yt2md waited 10 minutes, saved the same video, and all others after it. So it is not
   the video, and not only the pauses. The reason is not known. Expect that a run may wait for 10 minutes near its beginning.
 - **Not yet seen:** saving going on after a second refusal, and runs of hundreds of videos.
-- **Not tried:** Smart App Control, and antivirus programs other than Windows Defender.
+- **Not tried:** Smart App Control, and antivirus programs other than Windows Defender. Of one that looks into secure connections, a stand-in was tried.
 
-**With SurfSense.** Everything in the table above worked with the installed SurfSense 2.4.0 on Windows 11, with version 0.4.0: finding it, making a workspace and folders,
-adding, moving, renaming, plans, searching and reading. Not yet seen there: saving a new video and adding it in one command. What is new in version 0.4.1, such as the order of
-search results, was tested against the real local service of SurfSense 2.4.0, started from its source on Linux.
+**With SurfSense.** Everything worked with the installed SurfSense 2.4.0 on Windows 11, with version 0.4.0: finding it, making a workspace and folders,
+adding, moving, renaming, plans, searching and reading. Not yet seen there: saving a new video and adding it in one command. The order of
+search results, which is newer, was tested against the real local service of SurfSense 2.4.0, started from its source.
+
+**Newer than the test at home:** versions 0.4.1 and 0.5.0. They were tested as every change is, on temporary Windows computers, with stand-ins for YouTube and SurfSense.
 
 On a Windows computer of your own, [`full.ps1`](cli/tests/windows/full.ps1) tries all of this once, with real videos and your SurfSense, in a
 workspace of its own. For testing only: it removes an installed yt2md first, keeping its progress, and at the end itself.
@@ -556,7 +580,7 @@ with the last lines of the newest file in `logs/`. The log leaves out your user 
 # Playlist page
 
 Paste a YouTube playlist link, get every video's title and link in playlist
-order, and copy the links all at once or in sets of 20. It is one static file, `index.html`: no
+order, and copy the links all at once or in sets of 20. A second tab tells about [yt2md](#yt2md). It is one static file, `index.html`: no
 backend, no build step, no external scripts, no analytics.
 
 ## How it works
@@ -639,6 +663,12 @@ yt2md is a separate program in [`cli/`](cli). Its tests run with:
 
 ```bash
 cd cli && uv run pytest
+```
+
+And these look for mistakes without running it, also in the parts for Windows:
+
+```bash
+cd cli && uv run ruff check && uv run mypy
 ```
 
 # License

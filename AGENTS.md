@@ -95,7 +95,7 @@ give me any text with YouTube links in it", or "I can make a workspace for your 
 
 - Put `--json` behind every command, and `--yes` behind saving. Quotes around every link and folder.
 - A playlist link saves **all** its videos. For fewer: `--limit 2`.
-- About 25 seconds for each video, on purpose. Give all links in one command, start it in the background, and look with `yt2md status --json`.
+- About 25 seconds for each video, on purpose. Give all links in one command, start it in the background, and look with `yt2md status --limit 1 --json`.
 - YouTube refuses now and then, often near the beginning. yt2md waits 10 minutes or longer and goes on by itself. Do not stop it, do not start a second
   one, and use no VPN, proxy, cookies or sign-in to get around it. On exit code 4, tell the person, and try again some hours later.
 - To change something in SurfSense, it must be open (exit code 6). For looking and searching it need not be.
@@ -121,14 +121,17 @@ The manual, with every option and what is tested and what is not: [README.md](RE
 | Where | What |
 |---|---|
 | `cli/src/yt2md/` | The tool, in Python. `guide.md` in it is what `yt2md guide` prints |
-| `cli/tests/` | Its tests, against stand-ins for YouTube (`fake.py`) and SurfSense (`desk.py`). `cd cli`, then `uv run pytest` |
+| `cli/tests/` | Its tests, against stand-ins for YouTube (`fake.py`) and SurfSense (`desk.py`). `cd cli`, then `uv run pytest`. `test_whole.py` uses the real yt-dlp |
 | `cli/tests/windows/` | Tests for a real Windows computer. `full.ps1` removes an installed yt2md and, at the end, its own. For testing only |
 | `install.ps1`, `install.sh` | The installers. The website serves them from `main`, so a push there reaches people at once |
-| `index.html`, `test/` | The playlist page. `npm install`, then `npm run lint` and `npm test` |
+| `index.html`, `test/` | The page: playlist links, and a second tab about yt2md. `npm install`, then `npm run lint` and `npm test` |
+| `CHANGELOG.md` | What is new, for people. Add to it with every change they can notice |
 | `docs/` | Plans from before it was built. Where they differ, the README is right |
 
-- The tests compare README.md, this file and `guide.md` with the program. Change them together. `guide.md` is plain ASCII.
-- The version is in `cli/pyproject.toml`, `cli/uv.lock`, `cli/src/yt2md/__init__.py`, `cli/tests/windows/pc.py` and the README.
+- The tests compare README.md, this file, `guide.md` and the second tab of `index.html` with the program and with each other. Change them together. `guide.md` is plain ASCII.
+- `uv run ruff check` and `uv run mypy`, both in `cli/`, must find nothing. They also see the parts that only run on Windows.
+- Whatever yt-dlp says when something goes wrong is tested with the real yt-dlp, in `test_whole.py`. A stand-in for it once hid that it did not say anything.
+- The version is in `cli/pyproject.toml`, `cli/uv.lock`, `cli/src/yt2md/__init__.py`, `cli/tests/windows/pc.py`, `CHANGELOG.md` and the README.
 - Do not ask YouTube more often or faster than now, and add nothing that gets around a refusal.
 - In SurfSense, yt2md deletes nothing and writes nothing into its folders or its database itself.
 - No names, addresses or paths of real people in the code, the tests or the logs.

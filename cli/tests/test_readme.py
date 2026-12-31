@@ -136,3 +136,32 @@ def test_the_setup_file_for_assistants():
         assert (root / path).exists(), path
     anchors = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.+)$", README, re.M)}
     assert set(re.findall(r"README\.md#([\w-]+)", said)) <= anchors and set(re.findall(r"\]\(#([\w-]+)\)", README)) <= anchors
+
+
+def test_the_second_tab_of_the_page_says_the_same():
+    """People read the page first. Its lines are copied, so they must be those of the README, and its commands must exist."""
+    import html
+    root = Path(__file__).parents[2]
+    page = (root / "index.html").read_text(encoding="utf-8")
+    tab = html.unescape(re.search(r'<article id="yt2md">.*?</article>', page, re.S)[0])
+    copied = re.findall(r"data-copy><code>(.*?)</code>", tab)
+    assert len(copied) == 3 and all(line in README.splitlines() for line in copied)
+    typed = "; ".join(code for code in re.findall(r"<code>(.*?)</code>", tab) if code.startswith("yt2md"))
+    assert set(re.findall(r"yt2md ([a-z]+)", typed)) <= set(cli.COMMANDS) and set(re.findall(r"--[a-z-]+", typed)) <= options()
+    from yt2md.sources import SURFSENSE
+    assert set(re.findall(r"yt2md surfsense ([a-z]+)", typed)) <= set(SURFSENSE)
+    shown = re.search(r"<pre>(.*?)</pre>", tab, re.S)[1]
+    assert render.video_file(EXAMPLE).startswith(shown)
+    sure = dict(re.findall(r'<td>([\w ]+)</td><td class="sure">(\d+%)</td>', tab))
+    assert len(sure) == 5 and sure == dict(re.findall(r"^\| \*\*([\w ]+)\*\* \| \*\*(\d+%)\*\* \|", README, re.M))
+    anchors = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.+)$", README, re.M)}
+    assert set(re.findall(r"youtubePlaylistExtractor#([\w-]+)", tab)) <= anchors
+    for path in re.findall(r"/blob/main/([\w./-]+)", tab):
+        assert (root / path).is_file(), path
+
+
+def test_the_changelog_begins_with_this_version():
+    from yt2md import __version__
+    said = (Path(__file__).parents[2] / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert re.search(r"^## (.+)$", said, re.M)[1] == __version__ and f"yt2md {__version__} on Python" in README
+    assert set(re.findall(r"`yt2md ([a-z]+)", said)) <= set(cli.COMMANDS) and set(re.findall(r"`(--[a-z-]+)", said)) <= options()
