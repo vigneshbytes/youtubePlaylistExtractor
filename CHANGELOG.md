@@ -8,7 +8,7 @@ Get the newest version with `yt2md update`. How everything works: [README](READM
 - The computer also stays awake while yt2md waits for YouTube before it can look up a playlist. Until now only while videos were being saved.
 - Links that had joined a running yt2md and could not be saved at all, such as a private playlist: `status` tells them for a day, as `not_done`, with the reason.
   Until now only the running one had said so, where nobody may have looked.
-- How to go back to an earlier version is in the README. Every version has a mark on GitHub from now on, beginning with 0.6.0.
+- How to go back to an earlier version is in the README.
 
 ## 0.6.0
 

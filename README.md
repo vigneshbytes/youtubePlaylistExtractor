@@ -280,13 +280,14 @@ Run `yt2md doctor` first. It fixes most problems.
 | The installer is blocked | Your antivirus or workplace blocks it. Ask whoever manages the computer |
 | No internet, but the browser works | Turn off the VPN, or try another network. An antivirus or a company that looks into secure connections should be no problem |
 
-**Back to an earlier version,** should an update ever cause trouble. Paste this into PowerShell, with the number you want from the [changelog](CHANGELOG.md), from 0.6.0 on:
+**Back to an earlier version,** should an update ever cause trouble. This line, pasted into PowerShell, installs version 0.6.0:
 
 ```bat
-powershell -ExecutionPolicy Bypass -c "Set-Item env:YT2MD_SOURCE 'https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/refs/tags/v0.6.0.zip#subdirectory=cli'; irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "Set-Item env:YT2MD_SOURCE 'https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/b1f7057754203ed6233290bab1e538387c2d761c.zip#subdirectory=cli'; irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"
 ```
 
-`yt2md update` then stays with that version, and only renews yt-dlp. The usual [install line](#1-install-once) brings you to the newest again. What you saved stays.
+`yt2md update` then stays with that version, and only renews yt-dlp. The usual [install line](#1-install-once) brings you to the newest again. What you saved stays. For another version, put its commit from the
+[history](https://github.com/vigneshbytes/youtubePlaylistExtractor/commits/main) in place of the long code.
 
 Still stuck? [Open an issue](https://github.com/vigneshbytes/youtubePlaylistExtractor/issues)
 and paste what `yt2md doctor` shows. It names no person, computer or address.

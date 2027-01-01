@@ -138,7 +138,7 @@ The manual, with every option and what is tested and what is not: [README.md](RE
 | `cli/tests/windows/` | Tests for a real Windows computer. `full.ps1` removes an installed yt2md and, at the end, its own. For testing only |
 | `install.ps1`, `install.sh` | The installers. The website serves them from `main`, so a push there reaches people at once |
 | `index.html`, `test/` | The page: playlist links, and a second tab about yt2md. `npm install`, then `npm run lint` and `npm test` |
-| `CHANGELOG.md` | What is new, for people. Add to it with every change they can notice. A new version also gets a tag, `v0.6.1`, once it is on `main` and its tests passed there |
+| `CHANGELOG.md` | What is new, for people. Add to it with every change they can notice. With a new version, the line for going back in the README gets the one before it |
 | `docs/` | Plans from before it was built. Where they differ, the README is right |
 
 - The tests compare README.md, this file, `guide.md` and the second tab of `index.html` with the program and with each other. Change them together. `guide.md` is plain ASCII.
