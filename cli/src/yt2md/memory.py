@@ -9,7 +9,7 @@ from yt2md.problems import Problem
 
 SURFSENSE, WORKSPACE, OUT, LANG, SPOKEN, LINE = "surfsense", "workspace", "out", "lang", "spoken", "line"
 SPECIAL = {SURFSENSE: "SurfSense's data folder", WORKSPACE: "the workspace in SurfSense to use", OUT: "where to save when --out is not given",
-           LANG: "the language of the captions when --lang is not given", SPOKEN: "only videos in which this language is spoken, when --spoken is not given"}
+           LANG: "the language of the captions when --lang is not given", SPOKEN: "which language must be spoken, when --spoken is not given. any: also translations"}
 NO_FOLDERS = (WORKSPACE, LANG, SPOKEN)
 
 

@@ -34,20 +34,24 @@ begin when it is answered. When nothing is open, ask nothing and begin.
 | Where to save | nothing was said, and `remember` has no `out` | Downloads. Keep the answer: `yt2md remember out "D:\Study"` |
 | How to organize | there are several links, and no order was given. Propose folders | a playlist gets a folder with its name |
 | A link that names a video and a playlist, or a playlist for several folders | it is not clear which is meant | do as they said |
-| Only videos in which the speaker speaks English, or also others with English captions? | the first time they save several videos | all with English captions. Keep the answer: `yt2md remember spoken en` |
 | Into SurfSense, and which workspace | they want it there, and there are several, or none that fits | the only one. Keep the answer: `yt2md remember workspace 2` |
 | More than 200 videos, about 80 minutes or more | always. Also say that a laptop should be plugged in, with its lid open | |
 
-**Never ask about the language of the captions.** It is English, unless the person said something else: then `--lang hi`, or `yt2md remember lang hi` for always.
+**Never ask about the language before saving.** It takes videos in which English is spoken, with their English captions. What is not like that it leaves out and names, and then
+you ask. When the person said that they want another language: `--lang hi`, or `yt2md remember lang hi` for always.
 **Ask for SurfSense to be opened only when it is needed:** when you are about to put something into it or change something there, and
 `yt2md surfsense --json` says that it is not open. Not before a long saving: then at its end. Looking and searching never need it.
 
-**Come back to the person** in the middle only when you cannot go on without them. At the end, always tell them what was not saved, with titles and reasons:
+**Come back to the person** in the middle only when you cannot go on without them. At the end, always tell them what was not saved, with titles and reasons, and **ask how to go on** with these two:
 
-- `other_language`: it has no English captions anywhere. `instead` says which ones there are. Ask whether they want those: `yt2md resume r3 --lang any`.
-- `other_speaker`: somebody speaks another language in it, the one in `instead`. YouTube's computer can be wrong about a strong accent, so show the titles, and
-  ask whether one of them belongs in all the same: `yt2md resume r3 --spoken any`.
-- Videos that were saved with `spoken` null: YouTube does not know who speaks. Say so, when only English speakers were wanted.
+| `reason` | What it means | What they can choose |
+|---|---|---|
+| `other_speaker` | The language in `instead` is spoken. There are English captions, but as a translation, by a person or of a dubbed voice | Leave it out, or take the translation: `yt2md resume r3 --spoken any` |
+| `other_language` | No English captions, only those in `instead`. At most YouTube's machine could translate them, and that is never used | Leave it out, or take it in that language: `yt2md resume r3 --lang any` |
+
+YouTube's computer can take English with a strong accent for another language, so show the titles: the person may know better. Do not decide for them, and do not use
+`--spoken any` or `--lang any` before they have answered. When they always want the same: `yt2md remember spoken any`.
+Videos that were saved with `spoken` null: YouTube does not know who speaks. Say how many, and which ones.
 
 ## Rules
 
@@ -143,7 +147,7 @@ yt2md keeps track of what it moved, so do not move its files in another way.
 - `yt2md remember surfsense "C:\Users\NAME\.surfsense"`: only needed when `yt2md surfsense` does not find it by itself. Any folder inside it will do.
 - `yt2md remember workspace 2`: the workspace in SurfSense, by number or name. Needed when there are several.
 - `yt2md remember lang hi`: captions in another language than English from now on. `any` is the one that is spoken.
-- `yt2md remember spoken en`: only videos in which this language is spoken.
+- `yt2md remember spoken any`: also videos whose English captions are a translation. Without it they are left out, and named.
 - `yt2md remember` lists them, `yt2md forget NAME` forgets one.
 
 ## SurfSense

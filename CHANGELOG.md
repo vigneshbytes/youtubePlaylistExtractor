@@ -2,6 +2,14 @@
 
 Get the newest version with `yt2md update`. How everything works: [README](README.md).
 
+## 0.7.1
+
+- **English captions that are only a translation are not saved without asking,** whether a person wrote them for a speaker of another language or they belong to a dubbed
+  voice. Such a video is named (`other_speaker`), and your assistant asks you. To take them all the same: `--spoken any`, or `yt2md remember spoken any` for always.
+  Version 0.7.0 saved them, and only noted which language is spoken. YouTube's machine translations were never taken, and are not now.
+- Whoever names another language, as with `--lang hi`, gets the captions in it, whoever speaks.
+- A video that has no English captions at all always says so (`other_language`), also when another language is spoken.
+
 ## 0.7.0
 
 **Languages.** yt2md now knows two things about a video: which language is spoken in it, and which captions it has.

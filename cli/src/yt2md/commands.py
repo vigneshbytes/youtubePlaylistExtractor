@@ -242,8 +242,10 @@ class Commands(SourceCommands):
             value, said, more["workspace_name"] = str(chosen.id), f'Remembered: workspace {chosen.id}, "{chosen.name}".', chosen.name
         elif name in (memory.LANG, memory.SPOKEN):
             value = self.language(value, f"yt2md remember {name} CODE") or ""
-            what = "captions in" if name == memory.LANG else "only videos in which the speaker speaks"
-            said = f"Remembered: {what} {'any language' if value == languages.ANY else languages.name_of(value)}."
+            if name == memory.LANG:
+                said = f"Remembered: captions in {'the language that is spoken' if value == languages.ANY else languages.name_of(value)}."
+            else:
+                said = "Remembered: videos in any language, also when their captions are a translation." if value == languages.ANY else f"Remembered: only videos in which the speaker speaks {languages.name_of(value)}."
         else:
             folder = self.memory.folder(value)
             if name == memory.SURFSENSE:

@@ -124,7 +124,7 @@ wget -qO- https://vigneshbytes.github.io/youtubePlaylistExtractor/install.sh | s
   Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two
 
   ✓ Windows 11, AMD64, 8 cores, 16 GB memory, 120 GB free
-  ✓ yt2md 0.7.0 on Python 3.13.18
+  ✓ yt2md 0.7.1 on Python 3.13.18
   ✓ yt-dlp                  2026.12.12
   ✓ youtube-transcript-api  1.2.6
   ✓ Rich                    15.0.0
@@ -189,7 +189,7 @@ From then on, just say what you want. For example:
 - "Put weeks 1 to 4 of that playlist into folders for each week."
 - "Look at what I have in SurfSense, then file the new lectures where they belong."
 - "Make a workspace for my statistics course, with a folder for each week, and put these playlists into it."
-- "Only lectures whose speaker speaks English. Tell me which ones you left out."
+- "Save these. When one is not in English, ask me what to do with it."
 - "My SurfSense folders are a mess. Suggest a better order, then rearrange them."
 
 A new conversation knows nothing of the last one. So your assistant offers to note yt2md in the file it always reads, such as `CLAUDE.md`. Say yes,
@@ -213,7 +213,7 @@ or begin with "Run `yt2md guide` and follow it."
 | Give a folder a name | `yt2md remember study "D:\Study"`, then `--out study` |
 | Save there from now on | `yt2md remember out "D:\Study"` |
 | Get captions in Hindi instead of English | `yt2md "LINK" --lang hi`, or from now on `yt2md remember lang hi` |
-| Skip videos in which another language is spoken | `yt2md "LINK" --spoken en`, or from now on `yt2md remember spoken en` |
+| Also take English captions that are a translation, of a speaker of another language | `yt2md "LINK" --spoken any`, or from now on `yt2md remember spoken any` |
 | Save only the first 5 videos | `yt2md "LINK" --limit 5`. The same again saves the next 5 |
 | Try skipped videos again too | `yt2md "LINK" --retry-skipped` |
 | Write the files again, without YouTube (then delete the old ones in SurfSense) | `yt2md rebuild "FOLDER"` |
@@ -278,6 +278,7 @@ Run `yt2md doctor` first. It fixes most problems.
 | Cannot write to this folder | Choose another folder, such as Downloads |
 | No captions | The video has none, so there is nothing to save. `yt2md status` lists it |
 | No captions in the wanted language | It has them only in the language in brackets. To take those: `yt2md resume RUN --lang any`, with the run's number from `yt2md status` |
+| Another language is spoken | It has English captions, but as a translation. To take them all the same: `yt2md resume RUN --spoken any` |
 | SurfSense is not open | Open it, wait for its window, and do the same again |
 | SurfSense is open, but gave no answer | It is busy with reading files. Wait a few minutes, look what is there with `yt2md surfsense tree`, then go on |
 | A file cannot be moved | Another program has it open. Close it there. Nothing of it was moved |
@@ -285,10 +286,10 @@ Run `yt2md doctor` first. It fixes most problems.
 | The installer is blocked | Your antivirus or workplace blocks it. Ask whoever manages the computer |
 | No internet, but the browser works | Turn off the VPN, or try another network. An antivirus or a company that looks into secure connections should be no problem |
 
-**Back to an earlier version,** should an update ever cause trouble. This line, pasted into PowerShell, installs version 0.6.1:
+**Back to an earlier version,** should an update ever cause trouble. This line, pasted into PowerShell, installs version 0.7.0:
 
 ```bat
-powershell -ExecutionPolicy Bypass -c "Set-Item env:YT2MD_SOURCE 'https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/33682e22ccdd4cbf123bde9ccc219b3cefe0a6a2.zip#subdirectory=cli'; irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "Set-Item env:YT2MD_SOURCE 'https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/d4bd902d80b0f8f4b92e07628b2315c92dda2fae.zip#subdirectory=cli'; irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"
 ```
 
 `yt2md update` then stays with that version, and only renews yt-dlp. The usual [install line](#1-install-once) brings you to the newest again. What you saved stays. For another version, put its commit from the
@@ -370,7 +371,7 @@ An `ITEM` is a file, a folder, a run such as `r3`, a video's code or link, or a 
 | `--file FILE` | | Reads the text or the plan from a file. `-` in place of a text reads what is piped in |
 | `--offline` | off | For `check`: looks only at the form of the links |
 | `--lang CODE` | English, or the remembered one | The language of the captions, such as `hi`. `any` takes the one that is spoken. Videos without captions in it are not saved, but named. For videos saved before in another language, it makes a second file |
-| `--spoken CODE` | any, or the remembered one | Only videos in which this language is spoken, such as `en`, whatever captions the others have. A video of which YouTube does not know it is saved |
+| `--spoken CODE` | English for English captions, otherwise any; or the remembered one | Only videos in which this language is spoken. So nobody gets a translation without being asked. `any` takes those, too. A video of which YouTube does not know who speaks is saved |
 | `--limit N` | none | Only the first N videos not saved yet, of each playlist. For `surfsense search`: at most N results. For `status`: only the newest N runs |
 | `--all` | off | Confirms a run of more than 200 videos. Remembered, so `resume` does not need it again |
 | `--video` / `--playlist` | asks | What to take when a link names both |
@@ -458,7 +459,8 @@ link -> list of videos -> for each video, one at a time:
 ```
 
 **Captions chosen:** those in the wanted language, a person's before automatic ones, and never a
-translation. Without captions in it, the video is not saved (`other_language`), and nobody is asked for the others. With `--lang any` it is the spoken
+translation. Without captions in it, the video is not saved (`other_language`), and nobody is asked for the others. English captions of a video in which another language
+is spoken are a translation, too, by a person or of a dubbed voice: it is not saved either (`other_speaker`), unless `--spoken any` allows it. With `--lang any` it is the spoken
 language. When nobody knows that, English is used for a title in Latin letters, and another language for any other title.
 
 **The spoken language** comes with what YouTube says about the video anyway, without one question more. When a video has several sound tracks, YouTube says which one
@@ -594,7 +596,7 @@ partly seen:
 - **Not refused since version 0.6.0,** which was made after that and asks as one visitor: 11 videos, and 74 minutes later 22 more, in seven commands one after another,
   18 to 27 seconds apart. The next day, with version 0.6.1, 241 videos in 98 minutes. It is one connection, so it is a good sign and not a promise. Which of the changes
   helps is not known. In none of these runs many links were checked quickly before, as in those that were refused. For a long list, `yt2md check --offline` asks nobody.
-- **Not yet seen:** a refusal since version 0.6.0, and so the waiting after it, a guest who comes back after days, and the languages of version 0.7.0 at home.
+- **Not yet seen:** a refusal since version 0.6.0, and so the waiting after it, a guest who comes back after days, and the languages of version 0.7 at home.
 - **Not tried:** Smart App Control, and antivirus programs other than Windows Defender. Of one that looks into secure connections, a stand-in was tried.
 
 **With SurfSense.** Everything worked with the installed SurfSense 2.4.0 on Windows 11, with version 0.4.0: finding it, making a workspace and folders,

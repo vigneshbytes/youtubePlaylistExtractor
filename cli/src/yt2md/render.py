@@ -15,7 +15,7 @@ REASONS = {
     "region_blocked": "not available in your country",
     "no_captions": "has no captions",
     "other_language": "has no captions in the wanted language",
-    "other_speaker": "another language is spoken",
+    "other_speaker": "another language is spoken, so its captions are a translation",
     "live": "live right now",
     "not_released": "not released yet",
     "network": "the connection failed",

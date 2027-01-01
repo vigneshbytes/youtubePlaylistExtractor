@@ -90,7 +90,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--file", metavar="FILE", help="read the text, or the plan, from this file")
     p.add_argument("--offline", action="store_true", help="for check: only looks at the form of the links")
     p.add_argument("--lang", metavar="CODE", help="the language of the captions, such as hi. Without it: English. any: whatever is spoken")
-    p.add_argument("--spoken", metavar="CODE", help="only videos in which this language is spoken, such as en, whatever captions the others have")
+    p.add_argument("--spoken", metavar="CODE", help="only videos in which this language is spoken. Without it: English, when the captions are to be in English. any: also translations")
     p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet, of each playlist; for surfsense search: at most N results; for status: the newest N playlists")
     p.add_argument("--all", action="store_true", help=f"confirms a run of more than {MANY} videos")
     which = p.add_mutually_exclusive_group()
@@ -675,7 +675,9 @@ class App(Commands):
         a = self.args
         run["lang"], run["spoken"] = a.lang or run.get("lang"), a.spoken or run.get("spoken")  # what was said for this playlist
         lang = run["lang"] or languages.code_of(self.memory.get(memory.LANG)) or languages.DEFAULT
-        spoken = run["spoken"] or languages.code_of(self.memory.get(memory.SPOKEN)) or languages.ANY
+        # English captions of somebody who speaks another language are a translation, by a person or of a dubbed voice. Nobody gets that without being
+        # asked. Whoever names another language wants the captions in it, whoever speaks.
+        spoken = run["spoken"] or languages.code_of(self.memory.get(memory.SPOKEN)) or (languages.DEFAULT if lang == languages.DEFAULT else languages.ANY)
         for video in run["videos"].values():
             if a.lang not in (None, languages.ANY) and video["status"] in (store.SAVED, store.FETCHED) and languages.code_of(video.get("language")) != a.lang:
                 # In another language than before: a new file for each, and the old ones stay.

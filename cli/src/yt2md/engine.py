@@ -238,6 +238,8 @@ class Engine:
         raw = self.call(self.youtube.details, video["id"])
         video["title"] = raw["title"] or video.get("title")
         track, hidden, there = raw.pop("track"), raw.pop("captions_hidden", False), raw.pop("available", [])
+        if not track and not hidden:  # there are none, so nobody else is asked for them
+            raise Unavailable("other_language", instead=", ".join(there)) if there else Unavailable("no_captions")
         if self.spoken != languages.ANY and raw.get("spoken") not in (None, self.spoken):
             raise Unavailable("other_speaker", instead=languages.name_of(raw["spoken"]))  # its captions are not even asked for
         self.doing(video, "reading captions")
@@ -248,8 +250,6 @@ class Engine:
             except (NetworkProblem, Unavailable) as error:
                 log.info("captions of %s: %s", video["id"], error)
         if not captions:
-            if not track and not hidden:  # there are none, so nobody else is asked for them
-                raise Unavailable("other_language", instead=", ".join(there)) if there else Unavailable("no_captions")
             self.doing(video, "trying the backup tool")
             try:
                 captions = self.call(self.youtube.backup, video["id"], raw["title"])

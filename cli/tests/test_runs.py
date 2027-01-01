@@ -1161,12 +1161,17 @@ def test_english_unless_somebody_says_otherwise(world):
     world.playlist("Lecture 1", "Lecture NOENGLISH 2", "Lecture HINDI 3")
     done = world.run(LINK, *NOW)
     assert done.code == 3 and [(v["result"], v.get("language"), v.get("spoken"), v.get("reason"), v.get("instead")) for v in done.event("video")] == [
-        ("saved", "English", "English", None, None), ("listed", None, None, "other_language", "Hindi"), ("saved", "English", "Hindi", None, None)]
+        ("saved", "English", "English", None, None), ("listed", None, None, "other_language", "Hindi"), ("skipped", None, None, "other_speaker", "Hindi")]
     end = done.event("end")[0]
-    assert end["missing"] == [{"number": 2, "id": "vid00000002", "title": "Lecture NOENGLISH 2", "result": "listed", "reason": "other_language", "instead": "Hindi"}]
-    assert ("vid00000002" not in [c[1] for c in world.youtube.calls if c[0] == "captions"]) and not [c for c in world.youtube.calls if c[0] == "backup"]
-    assert "- Spoken: Hindi\n- Captions: English, written by a person" in world.read("Lecture HINDI 3.md")
-    assert "has no captions in the wanted language (Hindi)" in world.run("status").out
+    assert end["missing"] == [{"number": 2, "id": "vid00000002", "title": "Lecture NOENGLISH 2", "result": "listed", "reason": "other_language", "instead": "Hindi"},
+                              {"number": 3, "id": "vid00000003", "title": "Lecture HINDI 3", "result": "skipped", "reason": "other_speaker", "instead": "Hindi"}]
+    assert [c[1] for c in world.youtube.calls if c[0] == "captions"] == [1] and not [c for c in world.youtube.calls if c[0] == "backup"]
+    said = world.run("status").out
+    assert "has no captions in the wanted language (Hindi)" in said and "so its captions are a translation (Hindi)" in said
+    step = next(s["run"] for s in end["next"] if "--spoken any" in s["run"])  # the person wants the translation all the same
+    world.youtube.calls = []
+    assert [(v["result"], v.get("language"), v.get("spoken")) for v in world.run(*step.split()[1:], *NOW).event("video")] == [("saved", "English", "Hindi")]
+    assert world.fetched() == ["vid00000003"] and "- Spoken: Hindi\n- Captions: English, written by a person" in world.read("Lecture HINDI 3.md")
     step = next(s["run"] for s in end["next"] if "--lang any" in s["run"])
     world.youtube.calls = []
     done = world.run(*step.split()[1:], *NOW)  # what `next` says
@@ -1178,13 +1183,15 @@ def test_only_videos_whose_speaker_speaks_english(world):
     world.playlist("Lecture 1", "Lecture HINDI 2", "Lecture NOENGLISH 3")
     done = world.run(LINK, "--spoken", "English", *NOW)
     assert done.code == 3 and [(v["result"], v.get("reason"), v.get("instead")) for v in done.event("video")] == [
-        ("saved", None, None), ("skipped", "other_speaker", "Hindi"), ("skipped", "other_speaker", "Hindi")]
+        ("saved", None, None), ("skipped", "other_speaker", "Hindi"), ("listed", "other_language", "Hindi")]
     assert [c[1] for c in world.youtube.calls if c[0] == "captions"] == [1]  # nobody asks for captions that are not wanted
-    assert "another language is spoken (Hindi)" in world.run("status").out
+    assert "another language is spoken, so its captions are a translation (Hindi)" in world.run("status").out
     world.youtube.calls = []
     assert world.run(LINK, *NOW).code == 0 and not world.fetched()  # it stays so for this playlist
     done = world.run("resume", "r1", "--spoken", "any", *NOW)
-    assert world.fetched() == ["vid00000002", "vid00000003"] and [(v["result"], v.get("reason")) for v in done.event("video")] == [("saved", None), ("listed", "other_language")]
+    assert done.code == 0 and world.fetched() == ["vid00000002"] and [(v["result"], v.get("reason")) for v in done.event("video")] == [("saved", None)]
+    world.youtube.calls = []  # who names another language wants the captions in it, whoever speaks
+    assert [(v["language"], v["spoken"]) for v in world.run("https://youtu.be/vid00000009", "--lang", "hi", *NOW).event("video")] == [("Hindi", "English")]
 
 
 def test_language_and_speaker_are_remembered(world, monkeypatch):
@@ -1211,9 +1218,9 @@ def test_what_was_saved_before_languages_were_noted(world):
         file.write_text(json.dumps({**raw, "lang": None}), encoding="utf-8")
     world.youtube.calls = []
     assert world.run(LINK, "--lang", "en", *NOW).code == 0 and not world.fetched() and len(world.files()) == 2
-    other = world.run("https://youtu.be/vid00000001", "--folder", "Other", *NOW)
+    other = world.run("https://youtu.be/vid00000001", "--folder", "Other", "--spoken", "any", *NOW)
     assert other.event("video")[0]["spoken"] is None and not world.fetched()
-    world.run("https://youtu.be/vid00000002", "--folder", "Other", "--spoken", "en", *NOW)  # here it matters, so it is asked
+    world.run("https://youtu.be/vid00000002", "--folder", "Other", *NOW)  # here it matters who speaks, so it is asked
     assert world.fetched() == ["vid00000002"]
 
 

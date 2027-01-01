@@ -86,12 +86,10 @@ yt2md remember --json            what the person let it remember before
 Then ask, in **one** message, but only what the person has not said already and what these three do not answer:
 
 1. **Where should videos be saved?** Without an answer it is the Downloads folder. Then: `yt2md remember out "D:\Study"`.
-2. **Only videos in which the speaker speaks English,** or also others that have English captions? Without an answer: all with English captions.
-   For only English speakers: `yt2md remember spoken en`.
-3. **Which SurfSense workspace is meant,** when there are several, or should a new one be made? Then: `yt2md remember workspace 2`.
+2. **Which SurfSense workspace is meant,** when there are several, or should a new one be made? Then: `yt2md remember workspace 2`.
    SurfSense was not found (`surfsense_not_found`): the person may not use it, which is fine. Otherwise `yt2md surfsense find` says how to find its folder.
 
-Captions are in English. Do not ask about that. When the person wants another language: `yt2md remember lang hi`. And do not ask for SurfSense to be opened yet:
+Do not ask about the language: yt2md takes videos in which English is spoken, with their English captions. When the person wants another one: `yt2md remember lang hi`. And do not ask for SurfSense to be opened yet:
 looking works without it.
 
 ### 5. Learn it, and remember that it is there
@@ -119,10 +117,10 @@ give me any text with YouTube links in it", or "I can make a workspace for your 
 
 `yt2md guide` has the details. These matter most:
 
-- **Ask before you begin, once, and only what is open:** where to save, how to organize it, only English speakers or not, which workspace. `yt2md guide` has the table.
+- **Ask before you begin, once, and only what is open:** where to save, how to organize it, which workspace. `yt2md guide` has the table.
   What was said or remembered is not asked again. When nothing is open, begin.
-- **English, unless the person says otherwise.** A video without English captions is not saved. Tell the person which ones, and what there is instead
-  (`other_language`, `instead`). The same for those in which another language is spoken, when only English speakers are wanted (`other_speaker`).
+- **English, and no translation, unless the person says otherwise.** A video without English captions is not saved (`other_language`), and neither is one in which another
+  language is spoken and the English captions are only a translation (`other_speaker`). Tell the person which ones, and **ask how to go on**. Do not decide it yourself.
 - Put `--json` behind every command, and `--yes` behind saving. Quotes around every link and folder.
 - A playlist link saves **all** its videos. For fewer: `--limit 2`.
 - About 25 seconds for each video, on purpose. Give all links in one command, start it in the background, and look with `yt2md status --limit 1 --json`.

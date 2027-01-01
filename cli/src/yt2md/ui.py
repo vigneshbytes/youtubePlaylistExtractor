@@ -221,9 +221,9 @@ def next_steps(run: dict, code: int) -> Steps:
         steps.append(("Try the failed ones again", f"yt2md resume {run['run']}"))
     reasons = {v.get("reason") for v in unsaved(run)}
     if "other_language" in reasons:
-        steps.append(("Tell the person which ones have no captions in the wanted language. To take what there is, in the language that is spoken", f"yt2md resume {run['run']} --lang any"))
+        steps.append(("Ask the person about those without captions in the wanted language. To take what there is, in the language that is spoken", f"yt2md resume {run['run']} --lang any"))
     if "other_speaker" in reasons:
-        steps.append(("Tell the person in which ones another language is spoken. To save those, too", f"yt2md resume {run['run']} --spoken any"))
+        steps.append(("Ask the person about those in which another language is spoken: their captions are a translation. To save them all the same", f"yt2md resume {run['run']} --spoken any"))
     if good and code in (0, 3):
         steps.append(("Put the files into SurfSense, while it is open", f'yt2md surfsense add {run["run"]} --to "FOLDER/FOLDER"'))
     return steps
