@@ -2,6 +2,27 @@
 
 Get the newest version with `yt2md update`. How everything works: [README](README.md).
 
+## 0.7.0
+
+**Languages.** yt2md now knows two things about a video: which language is spoken in it, and which captions it has.
+
+- **English, unless you say otherwise.** Until now it took the language that was spoken, and of some dubbed videos the first one in the alphabet, such as Arabic.
+  `--lang hi` or `--lang any` (whatever is spoken) for one command, `yt2md remember lang hi` from then on.
+- **Never silently another language.** A video without captions in the wanted one is not saved, but named, with the language that is there (`other_language`).
+- **Only videos in which English is spoken:** `--spoken en`, or `yt2md remember spoken en`. Then a Hindi speaker with English captions is left out, and named
+  (`other_speaker`). YouTube is not asked anything more for this.
+- Every file, and the output, says which language is spoken, when YouTube knows it.
+- Videos that are saved already stay as they are.
+
+**When it breaks off** in the middle of a command with many links, because YouTube refuses or the power goes, the rest waits in line, and `yt2md resume` goes on
+with all of them. Until now the links that it had not begun were forgotten. `yt2md forget line` drops what is still in line.
+
+**For assistants**
+
+- What to ask the person before saving, what never to ask, and when to come back to them. SurfSense only has to be opened when something is put into it.
+- Another way to install, for an app that does not allow `irm ... | iex`.
+- Saving many links only names those that are left out, and no longer all of them.
+
 ## 0.6.1
 
 - `--dry-run` really saves nothing. When links from an earlier, interrupted run were still in line, it went on with those.

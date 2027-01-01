@@ -63,6 +63,13 @@ Linux:
 curl -LsSf https://vigneshbytes.github.io/youtubePlaylistExtractor/install.sh | YT2MD_NO_START=1 sh
 ```
 
+Some apps do not let you run a line with `| iex`. Then download the same script, read it, and run the file, with the real path in place of `FOLDER`:
+
+```bat
+powershell -ExecutionPolicy Bypass -c "irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 -OutFile 'FOLDER\install.ps1'"
+powershell -ExecutionPolicy Bypass -c "Set-Item env:YT2MD_NO_START 1; & 'FOLDER\install.ps1'"
+```
+
 It worked when it ends with "Everything is in order." and step 2 now shows a version. Otherwise read its message, it says what to do.
 
 - Do not run it as administrator, and change nothing about antivirus or security. If it is blocked, tell the person.
@@ -76,11 +83,16 @@ yt2md surfsense --json           is SurfSense found, is it open, which workspace
 yt2md remember --json            what the person let it remember before
 ```
 
-Then ask what is still open, in one message:
+Then ask, in **one** message, but only what the person has not said already and what these three do not answer:
 
 1. **Where should videos be saved?** Without an answer it is the Downloads folder. Then: `yt2md remember out "D:\Study"`.
-2. **Which SurfSense workspace is meant,** when there are several, or should a new one be made? Then: `yt2md remember workspace 2`.
+2. **Only videos in which the speaker speaks English,** or also others that have English captions? Without an answer: all with English captions.
+   For only English speakers: `yt2md remember spoken en`.
+3. **Which SurfSense workspace is meant,** when there are several, or should a new one be made? Then: `yt2md remember workspace 2`.
    SurfSense was not found (`surfsense_not_found`): the person may not use it, which is fine. Otherwise `yt2md surfsense find` says how to find its folder.
+
+Captions are in English. Do not ask about that. When the person wants another language: `yt2md remember lang hi`. And do not ask for SurfSense to be opened yet:
+looking works without it.
 
 ### 5. Learn it, and remember that it is there
 
@@ -96,6 +108,8 @@ It is at: FULL PATH FROM STEP 2
 Before the first such job in a conversation, run it with `guide` and follow what it says.
 ```
 
+Did the look in step 3 say `True`? Then add: "Run it only in the terminal that the app shows to the person, never in your own commands."
+
 ### 6. Show that it works
 
 Offer to save one video the person really wants. A single video takes less than half a minute. Say what comes next in plain words: "You can now
@@ -105,13 +119,17 @@ give me any text with YouTube links in it", or "I can make a workspace for your 
 
 `yt2md guide` has the details. These matter most:
 
+- **Ask before you begin, once, and only what is open:** where to save, how to organize it, only English speakers or not, which workspace. `yt2md guide` has the table.
+  What was said or remembered is not asked again. When nothing is open, begin.
+- **English, unless the person says otherwise.** A video without English captions is not saved. Tell the person which ones, and what there is instead
+  (`other_language`, `instead`). The same for those in which another language is spoken, when only English speakers are wanted (`other_speaker`).
 - Put `--json` behind every command, and `--yes` behind saving. Quotes around every link and folder.
 - A playlist link saves **all** its videos. For fewer: `--limit 2`.
 - About 25 seconds for each video, on purpose. Give all links in one command, start it in the background, and look with `yt2md status --limit 1 --json`.
 - YouTube refuses now and then, often near the beginning. yt2md waits 10 minutes or longer and goes on by itself. Do not stop it, and use no VPN, proxy,
   cookies or sign-in to get around it. On exit code 4, tell the person, and try again some hours later.
 - More links while it is saving: just give them. They join it (`joined`), and that command is done. At the end, look with `status` whether one is `not_done`.
-- To change something in SurfSense, it must be open (exit code 6). For looking and searching it need not be.
+- Ask for SurfSense to be opened only right before something is put into it or changed there, when it is not open (exit code 6). For looking and searching it need not be.
 - For more than one or two changes write a plan, and use `yt2md surfsense organize PLAN.json --wait --json`. A mistake in it changes nothing.
 - A new workspace shows up in SurfSense's window only after SurfSense was closed and opened again. Everything else shows up by itself.
 - Ask before: more than 200 videos, adding many files, rearranging what the person has arranged, `rebuild`, `update`, `uninstall`.
@@ -122,6 +140,7 @@ give me any text with YouTube links in it", or "I can make a workspace for your 
 | When | Do |
 |---|---|
 | Something is odd | `yt2md doctor`. It repairs most things |
+| It broke off in the middle | `yt2md resume`. It goes on with everything that was given |
 | Many videos fail at once | `yt2md update`: YouTube changed something. Nothing of yt2md may be running meanwhile |
 | The person wants it gone | `yt2md uninstall --yes`. Saved `.md` files and progress stay. Take your lines out of the standing instructions, too |
 | `yt2md` is not recognized | Use the full path from step 2 |

@@ -4,6 +4,7 @@ import re
 from collections.abc import Set
 
 from yt2md import text
+from yt2md.languages import name_of
 
 REASONS = {
     "private": "private",
@@ -13,6 +14,8 @@ REASONS = {
     "age_restricted": "age-restricted, needs a sign-in",
     "region_blocked": "not available in your country",
     "no_captions": "has no captions",
+    "other_language": "has no captions in the wanted language",
+    "other_speaker": "another language is spoken",
     "live": "live right now",
     "not_released": "not released yet",
     "network": "the connection failed",
@@ -74,6 +77,8 @@ def details(raw: dict) -> list[str]:
         lines.append(f"- Uploaded: {raw['upload_date']}")
     if raw.get("duration"):
         lines.append(f"- Length: {length(raw['duration'])}")
+    if raw.get("spoken"):
+        lines.append(f"- Spoken: {name_of(raw['spoken'])}")
     lines.append(f"- Captions: {text.one_line(captions.get('language')) or 'unknown language'}, {kind}")
     tags = [t for t in dict.fromkeys(text.one_line(t) for t in raw.get("tags") or []) if t]
     if tags:

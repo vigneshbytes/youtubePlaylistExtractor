@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn, TextIO
 
-from yt2md import __version__, check, engine, links, memory, paths, saved, store, system, text, ui
+from yt2md import __version__, check, engine, languages, links, memory, paths, saved, store, system, text, ui
 from yt2md.commands import Commands
 from yt2md.problems import Problem
 from yt2md.sources import folder_there
@@ -27,7 +27,7 @@ from yt2md.youtube import Blocked, NetworkProblem, NoPlaylist, YouTube
 COMMANDS = ("check", "resume", "status", "files", "move", "rename", "organize", "remember", "forget", "surfsense", "guide", "rebuild", "doctor", "update", "uninstall")
 # Options that belong to some commands only, so a mistake is said and not silently ignored. "" is saving.
 ONLY = {"file": ("", "check", "organize", "surfsense"), "folder": ("", "surfsense"), "to": ("move", "surfsense"), "surfsense": ("",), "workspace": ("", "surfsense"),
-        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "phrase": ("surfsense",), "out": ("", "move", "organize"), "lang": ("", "resume"),
+        "wait": ("", "surfsense"), "offline": ("check",), "again": ("", "surfsense"), "phrase": ("surfsense",), "out": ("", "move", "organize"), "lang": ("", "resume"), "spoken": ("", "resume"),
         "limit": ("", "resume", "surfsense", "status"),
         "write": ("check", "status", "files", "surfsense", "remember", "guide", "doctor")}
 MANY = 200
@@ -66,7 +66,7 @@ WORST = [0, 3, 6, 2, 5, 1, 4, 130]  # exit codes, from the least to the most imp
 ENOUGH = (1, 4, 5, 130)  # after these, the next link would fare no better
 PATIENCE = 3  # seconds, until it is clear what another yt2md is doing
 TRIES = 3  # for links in line that end with a problem of this computer
-PASSED_ON = ("out", "folder", "surfsense", "workspace", "wait", "again", "lang", "limit", "all", "video", "playlist", "retry_skipped", "dry_run")  # with links that join
+PASSED_ON = ("out", "folder", "surfsense", "workspace", "wait", "again", "lang", "spoken", "limit", "all", "video", "playlist", "retry_skipped", "dry_run")  # with links that join
 
 
 class Parser(argparse.ArgumentParser):
@@ -89,7 +89,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--phrase", action="store_true", help="for surfsense search: the words exactly in this order")
     p.add_argument("--file", metavar="FILE", help="read the text, or the plan, from this file")
     p.add_argument("--offline", action="store_true", help="for check: only looks at the form of the links")
-    p.add_argument("--lang", metavar="CODE", help="another caption language, such as hi, if the video has it")
+    p.add_argument("--lang", metavar="CODE", help="the language of the captions, such as hi. Without it: English. any: whatever is spoken")
+    p.add_argument("--spoken", metavar="CODE", help="only videos in which this language is spoken, such as en, whatever captions the others have")
     p.add_argument("--limit", metavar="N", type=int, help="only the first N videos not saved yet, of each playlist; for surfsense search: at most N results; for status: the newest N playlists")
     p.add_argument("--all", action="store_true", help=f"confirms a run of more than {MANY} videos")
     which = p.add_mutually_exclusive_group()
@@ -130,6 +131,7 @@ class App(Commands):
         name, rest = (a.what[0], a.what[1:]) if a.what and a.what[0] in COMMANDS else ("", a.what)
         if a.limit is not None and a.limit < 1:
             raise Problem(2, "--limit takes a number from 1.")
+        a.lang, a.spoken = self.language(a.lang, "--lang CODE"), self.language(a.spoken, "--spoken CODE")
         for option, commands in ONLY.items():
             if getattr(a, option) not in (None, False) and name not in commands:
                 raise Problem(2, f"--{option} does nothing with {'yt2md ' + name if name else 'saving'}. See: yt2md --help")
@@ -192,6 +194,7 @@ class App(Commands):
         while True:
             try:
                 with self.alone():
+                    self.store.into_line()
                     self.store.joins = True
                     self.store.live(None)
                     try:
@@ -239,7 +242,7 @@ class App(Commands):
             if problem := folder_problem(folder, create=True):
                 raise Problem(5, problem)
             a.out = str(folder)
-        mine = self.store.join({"links": [[link.playlist, link.video] for link in wanted], "options": {name: getattr(a, name) for name in PASSED_ON}})
+        mine = self.store.join(self.job(wanted))
         place = len(self.store.line())
         try:
             code = self.in_turn(lambda: 0)  # it may have ended in this very moment
@@ -251,6 +254,13 @@ class App(Commands):
         self.ui.done("joined", f"Another yt2md is saving right now, and does {'this' if len(wanted) == 1 else 'these'} next, in the same visit to YouTube. Nothing more to do here.",
                      links=len(wanted), place=place, next=[("See how far it is", "yt2md status --limit 1 --json")])
         return 0
+
+    def job(self, wanted: list[links.Link]) -> dict:
+        """These links, with what was said about them, for whoever does them later and perhaps from another folder."""
+        options = {name: getattr(self.args, name) for name in PASSED_ON}
+        if options["out"]:
+            options["out"] = str(self.memory.folder(options["out"]))
+        return {"links": [[link.playlist, link.video] for link in wanted], "options": options}
 
     def do_job(self, file: Path, job: dict) -> int:
         """What `join` has written down. It stays in the line when it could not be done now, but not for ever: its folder
@@ -312,8 +322,8 @@ class App(Commands):
         verdicts = []
         for v, f in zip(check.check(found, check.Known(self.home), why_not="It is looked up when it is its turn."), found, strict=True):
             verdicts.append((v, f))
-            self.ui.tell("link", f"  {'works' if v['state'] == check.WORKS else 'BROKEN, left out' if v['state'] == check.BROKEN else 'to be tried'}: "
-                         f"{v['title'] or v['text'][:90]}" + (f"  ({v['message']})" if v["message"] else ""), number=len(verdicts), **v)
+            if v["state"] == check.BROKEN:
+                self.ui.tell("link", f"  BROKEN, left out: {v['title'] or v['text'][:90]}" + (f"  ({v['message']})" if v["message"] else ""), number=len(verdicts), **v)
         good = [f.link for v, f in verdicts if v["state"] != check.BROKEN]
         if not good:
             raise Problem(2, "None of these links works.", "no_links")
@@ -405,7 +415,7 @@ class App(Commands):
                     self.ui.say(f"          not saved: {ui.missing(video)}")
         for one in [] if rest else self.store.not_done():
             self.ui.tell("not_done", f"  not saved: {one['url']}\n             {one['message']}", **{k: one[k] for k in ("url", "kind", "message")})
-        waiting, line = [r for r in runs if not r["finished"]], len(self.store.line())
+        waiting, line = [r for r in runs if not r["finished"]], len(self.store.line()) + (0 if now else len(self.store.left_behind()))
         more = f"  and {len(runs) - len(shown)} more" if len(runs) > len(shown) else "" if runs else "No runs yet."
         more = "\n".join(filter(None, [more, f"  {line} more {'was' if line == 1 else 'were'} given meanwhile, and come next." if line else ""]))
         steps = [("Do what was given and not done yet", "yt2md resume")] if line else []
@@ -495,8 +505,12 @@ class App(Commands):
     def do_links(self, wanted: list[links.Link], not_done: list[tuple[links.Link, Problem]] | None = None) -> int:
         """Several links one after another. The worst result is the one returned. In `not_done` come those that could
         not be saved at all, and why."""
+        # A person is asked about each link, and is there when it breaks off. Others find the rest in the line.
+        kept = self.store.keep(self.job(wanted)) if not_done is None and len(wanted) > 1 and not self.ui.interactive and not self.args.dry_run else None
         worst = 0
-        for link in wanted:
+        for i, link in enumerate(wanted):
+            if kept and i:
+                self.store.keep(self.job(wanted[i:]), kept)
             if not self.args.dry_run:
                 self.store.forget_not_done(check.address(link))  # it is tried again now
             try:
@@ -510,7 +524,12 @@ class App(Commands):
                 code = problem.code
             worst = max(worst, code, key=WORST.index)
             if code in ENOUGH:
+                if kept:
+                    self.store.into_line()
                 break
+        else:
+            if kept:
+                kept.unlink(missing_ok=True)
         return worst
 
     def one_of_both(self, link: links.Link) -> links.Link:
@@ -654,13 +673,17 @@ class App(Commands):
 
     def go(self, run: dict, *, again: int = 0) -> int:
         a = self.args
-        if a.lang and a.lang != run.get("lang"):
-            # In another language than before: a new file for each, and the old ones stay.
-            for video in run["videos"].values():
-                if video["status"] in (store.SAVED, store.FETCHED):
-                    engine.set_aside(run, video)
-                    video["status"] = store.WAITING
-                    video.pop("file", None)
+        run["lang"], run["spoken"] = a.lang or run.get("lang"), a.spoken or run.get("spoken")  # what was said for this playlist
+        lang = run["lang"] or languages.code_of(self.memory.get(memory.LANG)) or languages.DEFAULT
+        spoken = run["spoken"] or languages.code_of(self.memory.get(memory.SPOKEN)) or languages.ANY
+        for video in run["videos"].values():
+            if a.lang not in (None, languages.ANY) and video["status"] in (store.SAVED, store.FETCHED) and languages.code_of(video.get("language")) != a.lang:
+                # In another language than before: a new file for each, and the old ones stay.
+                engine.set_aside(run, video)
+                video["status"] = store.WAITING
+                video.pop("file", None)
+            elif video.get("wish") and video["wish"] != {"other_language": lang, "other_speaker": spoken}.get(video.get("reason")):
+                video.update(status=store.WAITING, reason=None, instead=None, wish=None)  # something else is wanted now
         queue = store.to_do(run, skipped=a.retry_skipped)
         if len(queue) > MANY and not a.limit and not a.all and not a.dry_run and run.get("confirmed") != "all":
             self.refuse_many(len(queue))
@@ -679,8 +702,7 @@ class App(Commands):
         if a.dry_run:
             return self.dry_run(run, queue)
 
-        lang = run["lang"] = a.lang or run.get("lang")
-        worker = engine.Engine(self.store, self.reader(lang), self.ui, self.stop, lang=lang, failures=self.failures)
+        worker = engine.Engine(self.store, self.reader(lang), self.ui, self.stop, lang=lang, spoken=spoken, failures=self.failures)
         with system.awake():
             code = worker.work(run, queue)
         if run["kind"] == "video" and (title := next(iter(run["videos"].values())).get("title")):

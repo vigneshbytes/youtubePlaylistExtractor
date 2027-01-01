@@ -33,11 +33,11 @@ One `.md` file for each video, made from what its public YouTube page holds:
 | Title | First line, and the file's name |
 | Channel | Line below the title |
 | **Link to the video** | Line below that |
-| **Transcript** in the language spoken, as normal paragraphs | Main part |
+| **Transcript** in English, or the language you want, as normal paragraphs | Main part |
 | Chapters, if the video has them | Headings inside the transcript |
 | Description, without chapter times, lines of hashtags and text most of the playlist repeats | After the transcript |
 | Upload date and length | End |
-| Language of the captions, and whether a person or YouTube's computer wrote them | End |
+| Spoken language, when YouTube knows it. Language of the captions, and whether a person or YouTube's computer wrote them | End |
 | Tags and hashtags, up to 30 of each | End |
 
 What a video does not have is left out, without an empty heading. A whole file looks like this:
@@ -67,6 +67,7 @@ Notes: https://example.org/plants
 
 - Uploaded: 2026-05-01
 - Length: 6 min 12 s
+- Spoken: English
 - Captions: English, written by a person
 - Tags: biology, photosynthesis
 - Hashtags: Biology
@@ -123,7 +124,7 @@ wget -qO- https://vigneshbytes.github.io/youtubePlaylistExtractor/install.sh | s
   Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two
 
   ✓ Windows 11, AMD64, 8 cores, 16 GB memory, 120 GB free
-  ✓ yt2md 0.6.1 on Python 3.13.18
+  ✓ yt2md 0.7.0 on Python 3.13.18
   ✓ yt-dlp                  2026.12.12
   ✓ youtube-transcript-api  1.2.6
   ✓ Rich                    15.0.0
@@ -188,6 +189,7 @@ From then on, just say what you want. For example:
 - "Put weeks 1 to 4 of that playlist into folders for each week."
 - "Look at what I have in SurfSense, then file the new lectures where they belong."
 - "Make a workspace for my statistics course, with a folder for each week, and put these playlists into it."
+- "Only lectures whose speaker speaks English. Tell me which ones you left out."
 - "My SurfSense folders are a mess. Suggest a better order, then rearrange them."
 
 A new conversation knows nothing of the last one. So your assistant offers to note yt2md in the file it always reads, such as `CLAUDE.md`. Say yes,
@@ -210,6 +212,8 @@ or begin with "Run `yt2md guide` and follow it."
 | Give a folder another name | `yt2md rename "FOLDER" "Week 02"` |
 | Give a folder a name | `yt2md remember study "D:\Study"`, then `--out study` |
 | Save there from now on | `yt2md remember out "D:\Study"` |
+| Get captions in Hindi instead of English | `yt2md "LINK" --lang hi`, or from now on `yt2md remember lang hi` |
+| Skip videos in which another language is spoken | `yt2md "LINK" --spoken en`, or from now on `yt2md remember spoken en` |
 | Save only the first 5 videos | `yt2md "LINK" --limit 5`. The same again saves the next 5 |
 | Try skipped videos again too | `yt2md "LINK" --retry-skipped` |
 | Write the files again, without YouTube (then delete the old ones in SurfSense) | `yt2md rebuild "FOLDER"` |
@@ -273,6 +277,7 @@ Run `yt2md doctor` first. It fixes most problems.
 | Many videos fail at once | `yt2md update`. YouTube changed something and yt-dlp has a fix |
 | Cannot write to this folder | Choose another folder, such as Downloads |
 | No captions | The video has none, so there is nothing to save. `yt2md status` lists it |
+| No captions in the wanted language | It has them only in the language in brackets. To take those: `yt2md resume RUN --lang any`, with the run's number from `yt2md status` |
 | SurfSense is not open | Open it, wait for its window, and do the same again |
 | SurfSense is open, but gave no answer | It is busy with reading files. Wait a few minutes, look what is there with `yt2md surfsense tree`, then go on |
 | A file cannot be moved | Another program has it open. Close it there. Nothing of it was moved |
@@ -280,10 +285,10 @@ Run `yt2md doctor` first. It fixes most problems.
 | The installer is blocked | Your antivirus or workplace blocks it. Ask whoever manages the computer |
 | No internet, but the browser works | Turn off the VPN, or try another network. An antivirus or a company that looks into secure connections should be no problem |
 
-**Back to an earlier version,** should an update ever cause trouble. This line, pasted into PowerShell, installs version 0.6.0:
+**Back to an earlier version,** should an update ever cause trouble. This line, pasted into PowerShell, installs version 0.6.1:
 
 ```bat
-powershell -ExecutionPolicy Bypass -c "Set-Item env:YT2MD_SOURCE 'https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/b1f7057754203ed6233290bab1e538387c2d761c.zip#subdirectory=cli'; irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "Set-Item env:YT2MD_SOURCE 'https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/33682e22ccdd4cbf123bde9ccc219b3cefe0a6a2.zip#subdirectory=cli'; irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"
 ```
 
 `yt2md update` then stays with that version, and only renews yt-dlp. The usual [install line](#1-install-once) brings you to the newest again. What you saved stays. For another version, put its commit from the
@@ -299,7 +304,8 @@ and paste what `yt2md doctor` shows. It names no person, computer or address.
   `cache/guest.txt` in the [tool's folder](#how-it-works-inside), and it goes when you uninstall.
 - **Personal study only.** Transcripts belong to their authors. YouTube's
   terms restrict automated access, so using this is your own decision. yt2md is not connected to YouTube, Google or SurfSense.
-- **Mistakes:** automatic captions get names and formulas wrong.
+- **Mistakes:** automatic captions get names and formulas wrong. And when somebody has a strong accent, YouTube's computer sometimes hears another
+  language than the one that is spoken. So look at the videos that were left out for their language.
 - **YouTube can refuse any time.** It then asks for proof that you are not a robot, which yt2md does not
   give and does not try to get around. It asks for little, waits when told to, and never
   uses your account. That makes a refusal rarer and shorter, but nobody can promise there will be none.
@@ -330,16 +336,16 @@ output means. The same text is [here](cli/src/yt2md/guide.md). In short:
 | Command | Does | Contacts YouTube |
 |---|---|---|
 | `yt2md` | Guided start. Needs a person | Yes |
-| `yt2md "LINK" [options]` | Saves a playlist or video. Any text with links in it may be given; those that cannot be right, or that a check has just found broken, are left out and named. While another yt2md is saving, the links join it (`joined`) | Yes |
+| `yt2md "LINK" [options]` | Saves a playlist or video. Any text with links in it may be given; those that cannot be right, or that a check has just found broken, are left out and named (`link`). While another yt2md is saving, the links join it (`joined`) | Yes |
 | `yt2md check "TEXT"` | Finds the links in a text and says which ones work, with their titles. What it finds is known for an hour, also to saving | One small request for each link, 2 seconds apart |
-| `yt2md resume [RUN]` | Continues an unfinished run, the last one by default, and then links that are still in line. With none, tries failed videos again | Yes |
+| `yt2md resume [RUN]` | Continues an unfinished run, the last one by default, and then links that are still in line, also the rest of a command that broke off. With none, tries failed videos again | Yes |
 | `yt2md status [RUN ...]` | What is running right now, also from another window, and how long YouTube is still left alone after a refusal. Then every run, or only these, with its number and progress, and the videos that could not be saved. For a day also the links that had joined and could not be saved at all | No |
 | `yt2md files [ITEM ...]` | Lists saved files, and where SurfSense has them | No |
 | `yt2md move ITEM ... --to "A/B"` | Files saved files in a folder, which is made next to them, or in `--out`. A folder is moved with the folders in it, as far as they hold `.md` files, and a playlist goes on in the new place | No |
 | `yt2md rename FOLDER "NAME"` | Another name for a folder on the computer. Files keep the title of their video | No |
 | `yt2md organize PLAN.json` | Many moves at once: `{"Maths/Week 1": ["VIDEO CODE", "TITLE"], "Maths/Week 2": ["r3"], "Maths/Week 3": []}`. Nothing is moved when one item is wrong | No |
-| `yt2md remember [NAME VALUE]` | Remembers a folder by a name. `surfsense`, `workspace` and `out` have a meaning. Without anything, lists them | No |
-| `yt2md forget NAME` | Forgets a name | No |
+| `yt2md remember [NAME VALUE]` | Remembers a folder by a name. `surfsense`, `workspace`, `out`, `lang` and `spoken` have a meaning. Without anything, lists them | No |
+| `yt2md forget NAME` | Forgets a name. `yt2md forget line` drops the links that are still in line | No |
 | `yt2md surfsense ...` | See [With SurfSense](#with-surfsense). Also `find`. In a plan for `organize`, an item can be a file to add, the number of a source, or `"surfsense:A/B"` for a folder that is there. Nothing changes when one item is wrong | No |
 | `yt2md guide` | Prints the instructions for an AI assistant | No |
 | `yt2md rebuild FOLDER` | Writes the `.md` files again from saved data. Changes files | No |
@@ -363,7 +369,8 @@ An `ITEM` is a file, a folder, a run such as `r3`, a video's code or link, or a 
 | `--phrase` | off | For `surfsense search`: the words exactly in this order |
 | `--file FILE` | | Reads the text or the plan from a file. `-` in place of a text reads what is piped in |
 | `--offline` | off | For `check`: looks only at the form of the links |
-| `--lang CODE` | spoken language | Another caption language, such as `hi`, if the video has it. For videos saved before, it makes a second file |
+| `--lang CODE` | English, or the remembered one | The language of the captions, such as `hi`. `any` takes the one that is spoken. Videos without captions in it are not saved, but named. For videos saved before in another language, it makes a second file |
+| `--spoken CODE` | any, or the remembered one | Only videos in which this language is spoken, such as `en`, whatever captions the others have. A video of which YouTube does not know it is saved |
 | `--limit N` | none | Only the first N videos not saved yet, of each playlist. For `surfsense search`: at most N results. For `status`: only the newest N runs |
 | `--all` | off | Confirms a run of more than 200 videos. Remembered, so `resume` does not need it again |
 | `--video` / `--playlist` | asks | What to take when a link names both |
@@ -399,21 +406,23 @@ Watch Later, Liked videos, private playlists, other websites.
 
 ```json
 {"event": "start", "run": "r12", "title": "Mathematics for Data Science 1", "total": 87, "to_do": 87, "folder": "C:\\Users\\me\\Downloads\\Mathematics for Data Science 1", "seconds_estimate": 2175}
-{"event": "video", "number": 1, "id": "F9BZ5JsnjYM", "title": "W1_L0: ...", "result": "saved", "captions": "person", "source": "yt-dlp", "file": "W1_L0\uff1a ....md", "done": 1, "to_do": 87, "percent": 1, "seconds_left": 2150}
-{"event": "video", "number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only", "done": 4, "to_do": 87, "percent": 4, "seconds_left": 2075}
+{"event": "video", "number": 1, "id": "F9BZ5JsnjYM", "title": "W1_L0: ...", "result": "saved", "captions": "person", "language": "English", "spoken": "English", "source": "yt-dlp", "file": "W1_L0\uff1a ....md", "done": 1, "to_do": 87, "percent": 1, "seconds_left": 2150}
+{"event": "video", "number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only", "instead": null, "done": 4, "to_do": 87, "percent": 4, "seconds_left": 2075}
 {"event": "wait", "reason": "youtube_refusing", "seconds": 600}
 {"event": "alive", "doing": "waiting", "seconds_left": 540}
-{"event": "end", "run": "r12", "code": 3, "saved": 84, "skipped": 2, "listed": 1, "later": 0, "failed": 0, "left": 0, "total": 87, "missing": [{"number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only"}], "folder": "...", "log": "...", "next": [{"why": "Put the files into SurfSense, while it is open", "run": "yt2md surfsense add r12 --to \"FOLDER/FOLDER\""}]}
+{"event": "end", "run": "r12", "code": 3, "saved": 84, "skipped": 2, "listed": 1, "later": 0, "failed": 0, "left": 0, "total": 87, "missing": [{"number": 4, "id": "...", "title": "...", "result": "skipped", "reason": "members_only", "instead": null}], "folder": "...", "log": "...", "next": [{"why": "Put the files into SurfSense, while it is open", "run": "yt2md surfsense add r12 --to \"FOLDER/FOLDER\""}]}
 {"event": "error", "code": 2, "kind": "not_youtube", "message": "That is not a YouTube link. ...", "next": []}
 ```
 
 | Field | Values |
 |---|---|
 | `event` | `start`, `video`, `wait`, `end`; `alive` every minute of a wait; `error` when the command could not go on. The other commands have their own, listed in `yt2md guide` |
-| `result` | `saved`, `skipped`, `listed` (no captions), `later` (live or not out yet), `failed`, `to_do` (with `--dry-run`) |
+| `result` | `saved`, `skipped`, `listed` (no captions, or none in the wanted language), `later` (live or not out yet), `failed`, `to_do` (with `--dry-run`) |
 | `captions` | `person`, `automatic` |
+| `language`, `spoken` | Of the captions, and of the speaker: `English`. `spoken` is null when YouTube does not know it |
 | `source` | `yt-dlp`, `youtube-transcript-api` |
-| `reason` of a video | `private`, `deleted`, `members_only`, `paid`, `age_restricted`, `region_blocked`, `no_captions`, `live`, `not_released`, `network`, `unknown` |
+| `reason` of a video | `private`, `deleted`, `members_only`, `paid`, `age_restricted`, `region_blocked`, `no_captions`, `other_language`, `other_speaker`, `live`, `not_released`, `network`, `unknown` |
+| `instead` | With the reasons `other_language` and `other_speaker`: the languages that are there, or the one that is spoken. Otherwise null |
 | `reason` of a wait | `youtube_refusing`, `no_internet` |
 
 - **`end`** counts the whole playlist, not only this run. `left` is what was not tried yet, and
@@ -448,14 +457,17 @@ link -> list of videos -> for each video, one at a time:
      -> report
 ```
 
-**Captions chosen:** those in the spoken language, a person's before automatic ones, and never a
-translation. A video spoken in English with German captions by a person and automatic English
-ones gets the automatic English ones. When there are only captions by
-people, YouTube does not tell the spoken language: then English is used for a title in Latin letters, and
-another language for any other title. `--lang` always decides.
+**Captions chosen:** those in the wanted language, a person's before automatic ones, and never a
+translation. Without captions in it, the video is not saved (`other_language`), and nobody is asked for the others. With `--lang any` it is the spoken
+language. When nobody knows that, English is used for a title in Latin letters, and another language for any other title.
+
+**The spoken language** comes with what YouTube says about the video anyway, without one question more. When a video has several sound tracks, YouTube says which one
+is the original, and the others are dubbed. When it has one, it is the language that YouTube's computer has heard to make automatic captions.
+That is right nearly always, but it can take English with a strong accent for Hindi. A video with captions by people only says nothing about it: then
+`spoken` is null, and `--spoken` lets it pass. Captions of a video that `--spoken` leaves out are not asked for.
 
 **Tried again on a later run:** `failed` and `later` videos always, `listed` ones after 7 days,
-`skipped` ones only with `--retry-skipped`. Saved videos never.
+`skipped` ones only with `--retry-skipped`. Those left out for their language also at once, when you want another one. Saved videos never.
 
 **Asking YouTube:** one yt-dlp session for all links of a command and those that join it, and the same guest in the next command: cookies as YouTube gives them to
 anybody without an account, and the version of the browser that yt-dlp has chosen, until yt-dlp is updated. With yt-dlp's own default settings and its `sleep`
@@ -562,7 +574,7 @@ by YouTube, about which nobody can promise anything.
 
 | System | Sure | Why |
 |---|---|---|
-| **Windows 11** | **93%** | All of the tool's tests, and a person's whole path: the install line in Command Prompt, PowerShell and Git Bash, with scripts forbidden as on a new computer, questions, the desktop shortcut, updating, removing, and nothing left behind. On every change, on ARM chips, and on Windows Server 2025 with Intel and AMD chips, also with a full disk and a drive pulled out. On an AMD laptop at home with Windows Defender, an AI assistant tried everything with real videos and the real SurfSense: 33 checks with version 0.4.0, and 25 with version 0.6.0, all passed |
+| **Windows 11** | **93%** | All of the tool's tests, and a person's whole path: the install line in Command Prompt, PowerShell and Git Bash, with scripts forbidden as on a new computer, questions, the desktop shortcut, updating, removing, and nothing left behind. On every change, on ARM chips, and on Windows Server 2025 with Intel and AMD chips, also with a full disk and a drive pulled out. On an AMD laptop at home with Windows Defender, an AI assistant tried everything with real videos and the real SurfSense: 33 checks with version 0.4.0, and 25 with version 0.6.0, all passed. Then a list of 241 videos in real use, with version 0.6.1 |
 | **Windows 10** | **80%** | The same program, but nobody has tried it there yet. On ARM chips it does not work |
 | **Ubuntu** | **85%** | On 24.04 and 26.04: installing from bash, zsh and fish, updating, removing, and all of the tool's tests. Not yet on a real desktop with SurfSense |
 | **Other Linux** | **70%** | Debian 12 and Fedora 45: installing, and `yt2md doctor`. Linux inside Windows (WSL) and others: not tried. Alpine and other musl systems do not work |
@@ -579,9 +591,10 @@ partly seen:
 - **Refused there, twice at the fourth video.** With version 0.3.0, in runs started seconds after each other, and again after 10 minutes. With version 0.4.0,
   although the pauses now also hold from one run to the next: yt2md waited 10 minutes, saved the same video, and all others after it. So it is not
   the video, and not only the pauses. With version 0.5.0 at the sixth video, and after 10 minutes and one more video again. The reason is not known.
-- **Not refused with version 0.6.0,** which was made after that and asks as one visitor: 11 videos, and 74 minutes later 22 more, in seven commands one after another,
-  18 to 27 seconds apart. That was one evening on one connection, so it is a good sign and not a promise. Which of its changes helps is not known.
-- **Not yet seen:** version 0.6.0 after a refusal, a guest who comes back after days, and runs of hundreds of videos. Better begin with 30 to 50 in one go.
+- **Not refused since version 0.6.0,** which was made after that and asks as one visitor: 11 videos, and 74 minutes later 22 more, in seven commands one after another,
+  18 to 27 seconds apart. The next day, with version 0.6.1, 241 videos in 98 minutes. It is one connection, so it is a good sign and not a promise. Which of the changes
+  helps is not known. In none of these runs many links were checked quickly before, as in those that were refused. For a long list, `yt2md check --offline` asks nobody.
+- **Not yet seen:** a refusal since version 0.6.0, and so the waiting after it, a guest who comes back after days, and the languages of version 0.7.0 at home.
 - **Not tried:** Smart App Control, and antivirus programs other than Windows Defender. Of one that looks into secure connections, a stand-in was tried.
 
 **With SurfSense.** Everything worked with the installed SurfSense 2.4.0 on Windows 11, with version 0.4.0: finding it, making a workspace and folders,

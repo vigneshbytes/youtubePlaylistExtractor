@@ -1154,3 +1154,97 @@ def test_eight_commands_in_the_same_moment(tmp_path, round_):
     assert all(process.returncode == 0 for process in all_of_them) and all(said), said
     assert sorted(e["id"] for lines in said for e in lines if e["event"] == "video") == [f"vid000000{n}" for n in range(10, 18)]
     assert len(list((tmp_path / "Downloads").glob("*.md"))) == 8 and not list((tmp_path / "tool/runs").glob("*.job"))
+
+
+def test_english_unless_somebody_says_otherwise(world):
+    """And never silently another language: what has no English is named, with the language that is there."""
+    world.playlist("Lecture 1", "Lecture NOENGLISH 2", "Lecture HINDI 3")
+    done = world.run(LINK, *NOW)
+    assert done.code == 3 and [(v["result"], v.get("language"), v.get("spoken"), v.get("reason"), v.get("instead")) for v in done.event("video")] == [
+        ("saved", "English", "English", None, None), ("listed", None, None, "other_language", "Hindi"), ("saved", "English", "Hindi", None, None)]
+    end = done.event("end")[0]
+    assert end["missing"] == [{"number": 2, "id": "vid00000002", "title": "Lecture NOENGLISH 2", "result": "listed", "reason": "other_language", "instead": "Hindi"}]
+    assert ("vid00000002" not in [c[1] for c in world.youtube.calls if c[0] == "captions"]) and not [c for c in world.youtube.calls if c[0] == "backup"]
+    assert "- Spoken: Hindi\n- Captions: English, written by a person" in world.read("Lecture HINDI 3.md")
+    assert "has no captions in the wanted language (Hindi)" in world.run("status").out
+    step = next(s["run"] for s in end["next"] if "--lang any" in s["run"])
+    world.youtube.calls = []
+    done = world.run(*step.split()[1:], *NOW)  # what `next` says
+    assert done.code == 0 and world.fetched() == ["vid00000002"] and [v["language"] for v in done.event("video")] == ["Hindi"]
+
+
+def test_only_videos_whose_speaker_speaks_english(world):
+    """Not a Hindi speaker with captions in English."""
+    world.playlist("Lecture 1", "Lecture HINDI 2", "Lecture NOENGLISH 3")
+    done = world.run(LINK, "--spoken", "English", *NOW)
+    assert done.code == 3 and [(v["result"], v.get("reason"), v.get("instead")) for v in done.event("video")] == [
+        ("saved", None, None), ("skipped", "other_speaker", "Hindi"), ("skipped", "other_speaker", "Hindi")]
+    assert [c[1] for c in world.youtube.calls if c[0] == "captions"] == [1]  # nobody asks for captions that are not wanted
+    assert "another language is spoken (Hindi)" in world.run("status").out
+    world.youtube.calls = []
+    assert world.run(LINK, *NOW).code == 0 and not world.fetched()  # it stays so for this playlist
+    done = world.run("resume", "r1", "--spoken", "any", *NOW)
+    assert world.fetched() == ["vid00000002", "vid00000003"] and [(v["result"], v.get("reason")) for v in done.event("video")] == [("saved", None), ("listed", "other_language")]
+
+
+def test_language_and_speaker_are_remembered(world):
+    assert world.run("remember", "spoken", "english", "--json").event("remembered")[0]["value"] == "en"
+    assert world.run("remember", "lang", "Hindi", "--json").event("remembered")[0]["value"] == "hi"
+    world.playlist("Lecture 1", "Lecture HINDI 2")
+    done = world.run(LINK, *NOW)
+    assert [(v.get("language"), v.get("reason")) for v in done.event("video")] == [("Hindi", None), (None, "other_speaker")]
+    assert world.run("https://youtu.be/vid00000005", "--lang", "en", "--spoken", "any", *NOW).event("video")[0]["language"] == "English"
+    wrong = world.run("remember", "lang", "gibberish", "--json")
+    assert wrong.code == 2 and "is no language" in wrong.event("error")[0]["message"] and world.run(LINK, "--lang", "1", *NOW).code == 2
+    assert world.run("https://youtu.be/vid00000006", "--out", "lang", *NOW).event("end")[0]["folder"].endswith("lang")  # no name of a folder
+    assert world.run("forget", "lang").code == 0 and world.run("https://youtu.be/vid00000007", *NOW).event("video")[0]["language"] == "English"
+
+
+def test_what_was_saved_before_languages_were_noted(world):
+    """By version 0.6: no code, no speaker. Saying English now makes no second file and asks YouTube nothing."""
+    world.playlist("Lecture 1", "Lecture 2")
+    world.run(LINK, *NOW)
+    for file in world.home.glob("raw/*.json"):
+        raw = json.loads(file.read_text(encoding="utf-8"))
+        del raw["spoken"], raw["captions"]["code"]
+        file.write_text(json.dumps({**raw, "lang": None}), encoding="utf-8")
+    world.youtube.calls = []
+    assert world.run(LINK, "--lang", "en", *NOW).code == 0 and not world.fetched() and len(world.files()) == 2
+    other = world.run("https://youtu.be/vid00000001", "--folder", "Other", *NOW)
+    assert other.event("video")[0]["spoken"] is None and not world.fetched()
+    world.run("https://youtu.be/vid00000002", "--folder", "Other", "--spoken", "en", *NOW)  # here it matters, so it is asked
+    assert world.fetched() == ["vid00000002"]
+
+
+def test_the_rest_of_a_long_command_is_not_forgotten(world, monkeypatch):
+    """Seen in a rehearsal: YouTube refused in the middle of many single links, and resume got one of five."""
+    asked = []
+    real = world.youtube.details
+
+    def refusing(self, vid):
+        asked.append(vid)
+        if len(asked) > 2 and len(asked) < 9:
+            from yt2md.youtube import Blocked
+            raise Blocked("Sign in to confirm you're not a bot")
+        return real(self, vid)
+    monkeypatch.setattr(world.youtube, "details", refusing)
+    links = [f"https://youtu.be/vid0000000{n}" for n in range(1, 6)]
+    done = world.run(*links, "--folder", "Week 1", *NOW)
+    files = given_meanwhile(world, (None, "vid00000009"))
+    assert done.code == 4 and len(files.line()) == 2 and not files.left_behind()
+    assert world.run("status", "--json").event("status")[0]["in_line"] == 2
+    asked[:] = [""] * 9
+    assert world.run("resume", *NOW).code == 0 and not files.line()
+    assert world.files("Week 1") == [f"Lecture {n}.md" for n in range(1, 6)] and asked[9:] == ["vid00000003", "vid00000004", "vid00000005", "vid00000009"]  # those before come first
+
+
+def test_a_killed_command_leaves_its_links(world):
+    files = store.Store(world.home)
+    files.keep({"links": [[None, "vid00000002"]], "options": {}})  # as it is when the power goes
+    assert world.run("status", "--json").event("status")[0]["in_line"] == 1
+    assert world.run("https://youtu.be/vid00000001", *NOW).code == 0 and world.fetched() == ["vid00000001", "vid00000002"] and not files.left_behind()
+    files.keep({"links": [[None, "vid00000003"]], "options": {}})
+    given_meanwhile(world, (None, "vid00000004"))
+    told = world.run("forget", "line", "--json").event("forgotten")[0]
+    assert told["count"] == 2 and world.run("resume", *NOW).event("nothing_to_do") and world.fetched() == ["vid00000001", "vid00000002"]
+    assert world.run("remember", "line", str(world.out), "--json").code == 2

@@ -90,7 +90,7 @@ def test_install_lines_match_the_installers():
 # An invented lecture, so the README can show a whole file.
 EXAMPLE = {
     "id": "abcdefghijk", "title": "How plants make food", "channel": "Open College",
-    "upload_date": "2026-05-01", "duration": 372, "tags": ["biology", "photosynthesis"],
+    "upload_date": "2026-05-01", "duration": 372, "spoken": "en", "tags": ["biology", "photosynthesis"],
     "description": "The first lecture on plants.\n0:00 What a plant needs\n2:10 Inside the leaf\n\nNotes: https://example.org/plants\n#Biology",
     "chapters": [{"start": 0, "title": "What a plant needs"}, {"start": 130, "title": "Inside the leaf"}],
     "captions": {"kind": "person", "language": "English", "source": "yt-dlp", "cues": [
@@ -113,7 +113,7 @@ def test_everything_collected_is_listed(world):
     world.run(LINK, "--yes")
     raw = json.loads(next(world.home.glob("raw/*.json")).read_text(encoding="utf-8"))
     names = {"id": "link", "title": "title", "channel": "channel", "upload_date": "upload date", "duration": "length",
-             "description": "description", "tags": "tags", "chapters": "chapters", "captions": "transcript"}
+             "description": "description", "tags": "tags", "chapters": "chapters", "captions": "transcript", "spoken": "spoken language"}
     own = {"lang", "fetched"}  # the tool's notes for itself
     assert set(raw) == set(names) | own and set(EXAMPLE) == set(names)
     listed = MANUAL[MANUAL.index("## What it saves"):MANUAL.index("## 1.")].lower()

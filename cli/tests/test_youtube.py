@@ -59,8 +59,42 @@ def test_track_choice():
     assert choose_track({"subtitles": {"en": person, "hi": other}, "title": "न्यूरल नेटवर्क क्या है? Part 1"})["code"] == "hi"
     assert choose_track({"subtitles": {"de": other, "en": person}, "language": "en-US"})["code"] == "en"
     assert choose_track({"subtitles": {"de": other}, "automatic_captions": automatic}, "de")["code"] == "de"
-    assert choose_track({"automatic_captions": {"hi": formats("Hindi", translated=True), **automatic}}, "hi")["code"] == "en-orig"  # never a translation
+    assert choose_track({"automatic_captions": {"hi": formats("Hindi", translated=True), **automatic}}, "hi") is None  # never a translation, and never another language
+    assert choose_track({"automatic_captions": {"hi": formats("Hindi", translated=True), **automatic}}, "any")["code"] == "en-orig"
     assert choose_track({"subtitles": {"live_chat": [{"ext": "json"}]}, "automatic_captions": {}}) is None
+
+
+def sound(*tracks):
+    """Formats as yt-dlp gives them: 10 is the sound track that YouTube calls the original, -1 any other."""
+    return [{"acodec": "none"}, *({"language": language, "language_preference": mark} for language, mark in tracks)]
+
+
+def test_who_speaks_and_which_captions():
+    """Seen on a real list: a dubbed video came in Arabic, the first in the alphabet, though its speaker speaks English."""
+    heard = {f"{code}{mark}": formats(name) for code, name in (("ar", "Arabic"), ("en", "English"), ("hi", "Hindi")) for mark in ("-orig", "")}
+    dubbed = {"automatic_captions": heard, "formats": sound(("ar", -1), ("en-US", 10), ("hi", -1)), "title": "How might LLMs store facts"}
+    assert youtube.spoken(dubbed) == "en" and youtube.available(dubbed) == ["Arabic", "English", "Hindi"]
+    assert choose_track(dubbed, "any")["language"] == choose_track(dubbed)["language"] == choose_track(dubbed, "en")["language"] == "English"
+    by_people = {**dubbed, "subtitles": {"ar": formats("Arabic"), "en": formats("English")}}
+    assert choose_track(by_people, "any")["kind"] == "person" and choose_track(by_people, "any")["language"] == "English"
+    # The other way round: a Hindi speaker, with captions in English by a person. YouTube says what it has heard.
+    hindi = {"subtitles": {"en": formats("English")}, "automatic_captions": {"hi-orig": formats("Hindi (Original)"), "hi": formats("Hindi")}, "formats": sound(("hi", -1))}
+    assert youtube.spoken(hindi) == "hi" and choose_track(hindi, "en")["kind"] == "person" and choose_track(hindi, "any")["language"] == "Hindi"
+    assert youtube.spoken({**hindi, "formats": []}) == "hi"  # also without any sound track
+    only = {"automatic_captions": hindi["automatic_captions"], "formats": sound(("hi", -1))}
+    assert choose_track(only, "en") is None and youtube.available(only) == ["Hindi"]
+    # Nobody says it: then the title decides about the captions, and nothing is claimed about the speaker.
+    unsure = {"automatic_captions": heard, "title": "Sets and functions"}
+    assert youtube.spoken(unsure) is None and choose_track(unsure, "any")["language"] == "English"
+    assert youtube.spoken({"formats": sound(("en-desc", -10), ("en", 10))}) == "en" and youtube.spoken({}) is None
+
+
+def test_languages_by_any_name():
+    from yt2md import languages
+    assert [languages.code_of(said) for said in ("English", "en", "EN-gb", "hindi", "any", "iw", "Bangla", "yue")] == ["en", "en", "en", "hi", "any", "he", "bn", "yue"]
+    assert [languages.code_of(said) for said in (None, "", "english please", "e", "12")] == [None] * 5
+    assert languages.name_of("en-US") == "English" and languages.name_of("yue") == "yue" and languages.name_of(None) is None
+    assert all(languages.code_of(name) == code for code, name in languages.NAMES.items())
 
 
 @pytest.fixture
@@ -105,7 +139,7 @@ def test_details(ytdlp):
     ytdlp["info"] = dict(INFO)
     got = ytdlp["youtube"].details(VIDEO)
     assert got["upload_date"] == "2020-07-07" and got["chapters"] == [{"start": 0.0, "title": "Intro"}] and got["track"]["code"] == "en"
-    assert set(got) == {"id", "title", "channel", "upload_date", "duration", "description", "tags", "chapters", "track", "captions_hidden"}
+    assert set(got) == {"id", "title", "channel", "upload_date", "duration", "description", "tags", "chapters", "track", "captions_hidden", "spoken", "available"}
 
 
 def test_refused(ytdlp):
@@ -160,7 +194,7 @@ def test_network_trouble_is_told_apart(ytdlp):
 
 
 def test_empty_captions_are_a_failure_not_an_empty_file(ytdlp):
-    track = {"given": {"url": "https://x", "ext": "json3", "impersonate": True}, "kind": "person", "language": "English"}
+    track = {"given": {"url": "https://x", "ext": "json3", "impersonate": True}, "kind": "person", "code": "en", "language": "English"}
     for body in (b"", b"<html>", b'{"events": []}'):
         ytdlp["body"] = body
         with pytest.raises(NetworkProblem):
@@ -235,7 +269,14 @@ def test_backup_tool(monkeypatch, tmp_path):
     monkeypatch.setattr(yta, "YouTubeTranscriptApi", Api)
     y = YouTube(tmp_path)
     answer["tracks"] = [Track("German", "de", False), Track("English - IITM-OD", "en-GB", False), Track("English (auto-generated)", "en", True)]
-    assert y.backup(VIDEO) == {"kind": "person", "language": "English", "source": "youtube-transcript-api", "cues": [[1500, 3500, "hello there"]]}
+    assert y.backup(VIDEO) == {"kind": "person", "language": "English", "code": "en", "source": "youtube-transcript-api", "cues": [[1500, 3500, "hello there"]]}
+    answer["tracks"] = [Track("Arabic (auto-generated)", "ar", True), Track("English (auto-generated)", "en", True)]
+    assert y.backup(VIDEO, "How plants make food")["language"] == "English"
+    y.lang = "hi"
+    with pytest.raises(Unavailable, match="other_language") as none:
+        y.backup(VIDEO)
+    assert none.value.instead == "Arabic, English"
+    y.lang = None
     answer["tracks"] = []
     with pytest.raises(Unavailable, match="no_captions"):
         y.backup(VIDEO)
@@ -279,7 +320,7 @@ def test_only_three_requests_for_a_video_and_none_for_its_files(tmp_path, monkey
         got = y.details(VIDEO)
         assert (got["title"], got["channel"], got["upload_date"], got["duration"], got["tags"], got["description"]) == \
             ("Lecture 1", "IIT", "2020-07-07", 203, ["maths"], "About it")
-        assert y.captions(got["track"]) == {"kind": "person", "language": "English", "source": "yt-dlp", "cues": [[0, 900, "Hello there"]]}
+        assert y.captions(got["track"]) == {"kind": "person", "language": "English", "code": "en", "source": "yt-dlp", "cues": [[0, 900, "Hello there"]]}
     assert asked == ["/watch", "/youtubei/v1/player", "/api/timedtext"] * 2
     assert slept.count(5.0) == 2 and 0.75 in slept  # yt-dlp's own pauses
     assert not list(tmp_path.rglob("captions*"))
@@ -299,7 +340,7 @@ def test_the_real_ytdlp_tells_what_went_wrong(tmp_path, monkeypatch, status, exp
     monkeypatch.setattr("time.sleep", lambda _: None)
     y = YouTube(tmp_path)
     for ask in (lambda: y.details(VIDEO), lambda: y.playlist("PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab"),
-                lambda: y.captions({"given": {"url": "https://www.youtube.com/api/timedtext?v=x&fmt=json3", "ext": "json3"}, "kind": "person", "language": "English"})):
+                lambda: y.captions({"given": {"url": "https://www.youtube.com/api/timedtext?v=x&fmt=json3", "ext": "json3"}, "kind": "person", "code": "en", "language": "English"})):
         with pytest.raises(expected):
             ask()
 

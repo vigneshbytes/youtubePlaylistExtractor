@@ -125,7 +125,7 @@ def test_a_wrong_option_is_said_in_json_too(world):
 def test_broken_links_do_not_stop_the_good_ones(world):
     world.playlist("Lecture 1")
     done = world.run(f"{LINK} https://youtu.be/gone0000000 https://vimeo.com/1", "--yes", "--json")
-    assert done.code == 3 and [e["state"] for e in done.event("link")] == ["unsure", "unsure", "broken"]  # only its form is looked at before its turn
+    assert done.code == 3 and [e["state"] for e in done.event("link")] == ["broken"]  # only its form is looked at before its turn, and the others need no word
     assert [e["saved"] for e in done.event("end")] == [1, 0] and done.event("end")[1]["missing"][0]["reason"] == "deleted"
     world.run("check", "https://youtu.be/gone0000000")
     assert world.run("https://youtu.be/gone0000000 https://vimeo.com/1", "--yes", "--json").event("error")[0]["kind"] == "no_links"
@@ -138,7 +138,7 @@ def test_a_link_is_looked_up_once(world, monkeypatch):
     said = "https://youtu.be/vid00000001 https://youtu.be/vid00000002 https://youtu.be/gone0000000"
     assert world.run("check", said, "--json").code == 3 and len(asked) == 3
     done = world.run(said, "--yes", "--json")
-    assert done.code == 3 and [e["state"] for e in done.event("link")] == ["works", "works", "broken"] and len(asked) == 3
+    assert done.code == 3 and [e["state"] for e in done.event("link")] == ["broken"] and len(asked) == 3
     assert world.fetched() == ["vid00000001", "vid00000002"]  # the broken one is not asked for at all
     world.run("check", said, "--json")
     assert asked[3:] == ["https://www.youtube.com/watch?v=gone0000000"]  # somebody may have made it public meanwhile

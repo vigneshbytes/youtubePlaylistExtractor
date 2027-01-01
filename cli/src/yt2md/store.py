@@ -178,6 +178,28 @@ class Store:
         write_file(file, json.dumps(job, ensure_ascii=False))
         return file
 
+    def keep(self, job: dict, file: Path | None = None) -> Path:
+        """The links of the command that is at work, as long as they are not done: so none is forgotten when it breaks off."""
+        self.prepare()
+        file = file or self.runs / f"now-{time.time_ns()}-{os.getpid()}.job"
+        write_file(file, json.dumps(job, ensure_ascii=False))
+        return file
+
+    def left_behind(self) -> list[Path]:
+        return sorted(self.runs.glob("now-*.job"))
+
+    def into_line(self) -> None:
+        """What `keep` has noted goes before whatever was given later. Only for the one who holds the lock."""
+        for file in self.left_behind():
+            with contextlib.suppress(OSError):
+                patiently(os.replace, file, file.with_name("next-" + file.name.removeprefix("now-")))
+
+    def drop_line(self) -> int:
+        files = [*self.line(), *([] if self.now() else self.left_behind())]
+        for file in files:
+            file.unlink(missing_ok=True)
+        return len(files)
+
     def line(self) -> list[Path]:
         return sorted(self.runs.glob("next-*.job"))
 

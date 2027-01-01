@@ -34,7 +34,7 @@ def outcome(video: dict) -> tuple[str, str]:
         if video.get("source") == "youtube-transcript-api":
             return "backup", "saved with the backup tool"
         return "good", "person's captions" if video.get("captions") == "person" else "automatic captions"
-    reason = render.REASONS.get(video.get("reason"), "failed")
+    reason = render.REASONS.get(video.get("reason"), "failed") + (f" ({video['instead']})" if video.get("instead") else "")
     if video["status"] == store.FAILED:
         return "bad", f"failed: {reason}"
     return "skip", f"{'later' if video['status'] == store.LATER else 'skipped'}: {reason}"
@@ -219,6 +219,11 @@ def next_steps(run: dict, code: int) -> Steps:
         steps.append(("Get the rest" if code == 0 else "Continue any time", f"yt2md resume {run['run']}"))
     elif failed:
         steps.append(("Try the failed ones again", f"yt2md resume {run['run']}"))
+    reasons = {v.get("reason") for v in unsaved(run)}
+    if "other_language" in reasons:
+        steps.append(("Tell the person which ones have no captions in the wanted language. To take what there is, in the language that is spoken", f"yt2md resume {run['run']} --lang any"))
+    if "other_speaker" in reasons:
+        steps.append(("Tell the person in which ones another language is spoken. To save those, too", f"yt2md resume {run['run']} --spoken any"))
     if good and code in (0, 3):
         steps.append(("Put the files into SurfSense, while it is open", f'yt2md surfsense add {run["run"]} --to "FOLDER/FOLDER"'))
     return steps
@@ -341,13 +346,13 @@ class Json(Plain):
 
     def video(self, video: dict) -> None:
         saved = video["status"] in (store.FETCHED, store.SAVED)
-        extra = {k: video.get(k) for k in (("captions", "source", "file") if saved else ("reason",))}
+        extra = {k: video.get(k) for k in (("captions", "language", "spoken", "source", "file") if saved else ("reason", "instead"))}
         self.emit("video", number=video["position"], id=video["id"], title=video.get("title"),
                   result="saved" if saved else video["status"], **extra, done=self.pace.finished, to_do=self.to_do,
                   percent=self.pace.finished * 100 // max(1, self.to_do), seconds_left=round(self.pace.left))
 
     def end(self, run: dict, code: int, tried: list[dict], problem: str, log: Path | None) -> None:
-        missing = [{"number": v["position"], "id": v["id"], "title": v.get("title"), "result": v["status"], "reason": v.get("reason")}
+        missing = [{"number": v["position"], "id": v["id"], "title": v.get("title"), "result": v["status"], "reason": v.get("reason"), "instead": v.get("instead")}
                    for v in unsaved(run)]
         self.emit("end", run=run["run"], code=code, **store.counts(run), missing=missing, folder=run["folder"],
                   **({"message": problem} if code in (1, 4, 5) and problem else {}), log=str(log) if log else None, next=_steps(next_steps(run, code)))

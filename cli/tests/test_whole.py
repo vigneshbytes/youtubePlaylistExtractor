@@ -154,11 +154,11 @@ def test_every_command_is_the_same_guest(site, world, monkeypatch):
     monkeypatch.setattr(version, "__version__", "2027.01.01")  # updated, as a browser is
     site.run("https://youtu.be/aaaaaaaaaa4", "--yes", "--json")
     assert site.seen[-1][1] == "Chrome/159" and site.guest(-1) == "guest1"
-    for damaged in (b"\xff\xfe\x00", b"[{", b"no cookies\n"):
+    for n, damaged in enumerate((b"\xff\xfe\x00", b"[{", b"no cookies\n"), 5):
         (world.home / "cache/guest.txt").write_bytes(damaged)
         (world.home / "cache/browser.json").write_bytes(damaged)
         store.Store(world.home).note_manners(last=0)
-        assert site.run("https://youtu.be/aaaaaaaaaa5", "--yes", "--json", "--lang", damaged.hex()[:2]).code == 0
+        assert site.run(f"https://youtu.be/aaaaaaaaaa{n}", "--yes", "--json").code == 0
 
 
 def test_a_guest_who_is_refused_twice_in_a_row_is_given_up(site):
@@ -181,3 +181,42 @@ def test_links_are_checked_through_ytdlp_too(site, tmp_path, status, state, kind
     site.trouble = trouble
     told = REAL_ASK("https://www.youtube.com/watch?v=aaaaaaaaaa1", youtube.YouTube(tmp_path).get)
     assert (told["state"], told["kind"]) == (state, kind) and isinstance(net.Answer(404), OSError)
+
+
+PLAIN = player
+
+
+def says(tracks, sounds=()):
+    """What YouTube tells about languages, in the form seen in January 2027. tracks: (code, automatic), sounds: (id, name, default)."""
+    def changed(video, status=None):
+        told = PLAIN(video, status)
+        told["captions"] = {"playerCaptionsTracklistRenderer": {"captionTracks": [
+            {"baseUrl": f"https://www.youtube.com/api/timedtext?v={video}&lang={code}{'&kind=asr' if heard else ''}", "languageCode": code, "vssId": f"{'a' if heard else ''}.{code}",
+             "name": {"simpleText": {"ar": "Arabic", "en": "English", "hi": "Hindi"}[code] + (" (auto-generated)" if heard else "")}, "isTranslatable": True, **({"kind": "asr"} if heard else {})}
+            for code, heard in tracks], "translationLanguages": [{"languageCode": c, "languageName": {"simpleText": n}} for c, n in (("ar", "Arabic"), ("en", "English"), ("hi", "Hindi"))]}}
+        told["streamingData"] = {"expiresInSeconds": "21540", "adaptiveFormats": [
+            {"itag": 140, "url": f"https://x.googlevideo.com/videoplayback?itag=140&xtags={i}", "mimeType": 'audio/mp4; codecs="mp4a.40.2"', "bitrate": 130000, "contentLength": "1000", "approxDurationMs": "203000",
+             "quality": "tiny", "audioQuality": "AUDIO_QUALITY_MEDIUM", "audioSampleRate": "44100", "audioChannels": 2, **({"audioTrack": {"id": i, "displayName": name, "audioIsDefault": default}} if name else {})}
+            for i, name, default in sounds or (("", "", False),)]}
+        return told
+    return changed
+
+
+@pytest.mark.parametrize("name, tracks, sounds, options, wanted", [
+    # A dubbed video. Arabic comes first in the list, and was taken until version 0.6.1.
+    ("dubbed", (("ar", True), ("en", True), ("hi", True)), (("ar.3", "Arabic", False), ("en-US.4", "English (US) original", True), ("hi.3", "Hindi", False)), ("--lang", "any"), ("saved", "English", "English")),
+    ("dubbed, for a visitor from India", (("en", True), ("hi", True)), (("en-US.4", "English (US) original", False), ("hi.3", "Hindi", True)), ("--spoken", "en"), ("saved", "English", "English")),
+    ("English", (("en", True),), (), ("--spoken", "en"), ("saved", "English", "English")),
+    ("a Hindi speaker, captions in English by a person", (("en", False), ("hi", True)), (), ("--spoken", "en"), ("skipped", "other_speaker", "Hindi")),
+    ("the same, when the speaker does not matter", (("en", False), ("hi", True)), (), (), ("saved", "English", "Hindi")),
+    ("a Hindi speaker, dubbed into English", (("en", True), ("hi", True)), (("en.3", "English", True), ("hi.4", "Hindi original", False)), ("--spoken", "en"), ("skipped", "other_speaker", "Hindi")),
+    ("only Hindi", (("hi", True),), (), (), ("listed", "other_language", "Hindi")),
+    ("only Hindi, and that is fine", (("hi", True),), (), ("--lang", "any"), ("saved", "Hindi", "Hindi")),
+    ("captions by people only: nobody says who speaks", (("en", False), ("hi", False)), (), ("--spoken", "en"), ("saved", "English", None)),
+])
+def test_who_speaks(site, monkeypatch, name, tracks, sounds, options, wanted):
+    monkeypatch.setitem(globals(), "player", says(tracks, sounds))
+    done = site.run("https://youtu.be/aaaaaaaaaa1", *options, "--yes", "--json")
+    video = done.event("video")[0]
+    assert (video["result"], *((video["language"], video["spoken"]) if video["result"] == "saved" else (video["reason"], video["instead"]))) == wanted, name
+    assert [what for what, _ in site.asked] == ["watch", "player"] + ["timedtext"] * (wanted[0] == "saved")  # and not one question more

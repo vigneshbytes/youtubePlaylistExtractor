@@ -7,8 +7,10 @@ from pathlib import Path
 from yt2md import store
 from yt2md.problems import Problem
 
-SURFSENSE, WORKSPACE, OUT = "surfsense", "workspace", "out"
-SPECIAL = {SURFSENSE: "SurfSense's data folder", WORKSPACE: "the workspace in SurfSense to use", OUT: "where to save when --out is not given"}
+SURFSENSE, WORKSPACE, OUT, LANG, SPOKEN, LINE = "surfsense", "workspace", "out", "lang", "spoken", "line"
+SPECIAL = {SURFSENSE: "SurfSense's data folder", WORKSPACE: "the workspace in SurfSense to use", OUT: "where to save when --out is not given",
+           LANG: "the language of the captions when --lang is not given", SPOKEN: "only videos in which this language is spoken, when --spoken is not given"}
+NO_FOLDERS = (WORKSPACE, LANG, SPOKEN)
 
 
 class Memory:
@@ -42,7 +44,7 @@ class Memory:
     def named(self, said: str) -> Path | None:
         """The folder when it is said by a remembered name, such as lectures, or lectures/2026 for a folder in it."""
         first, _, rest = said.strip().replace("\\", "/").partition("/")
-        known = {k: v for k, v in self.all().items() if k != WORKSPACE}
+        known = {k: v for k, v in self.all().items() if k not in NO_FOLDERS}
         return Path(known[first.lower()], *[p for p in rest.split("/") if p]) if first.lower() in known else None
 
     def folder(self, said: str) -> Path:
@@ -54,4 +56,6 @@ def name_of(said: str) -> str:
     name = said.strip().lower()
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
         raise Problem(2, f'"{said}" cannot be a name. Use letters, digits, - and _, such as lectures.')
+    if name == LINE:
+        raise Problem(2, '"line" has a meaning of its own: yt2md forget line', "input")
     return name

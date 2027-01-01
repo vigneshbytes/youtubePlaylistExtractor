@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from yt2md import net, paths, render, store, text
+from yt2md import languages, net, paths, render, store, text
 from yt2md.youtube import Blocked, NetworkProblem, Unavailable
 
 log = logging.getLogger("yt2md")
@@ -88,10 +88,11 @@ def resting(files: store.Store) -> float:
 
 
 class Engine:
-    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, lang: str | None = None, failures: deque[str | None] | None = None) -> None:
-        """`failures` are those of the last videos, also of the links before this one."""
+    def __init__(self, files: store.Store, youtube, ui, stop: Stop, *, lang: str = languages.DEFAULT, spoken: str = languages.ANY,
+                 failures: deque[str | None] | None = None) -> None:
+        """`lang`: of the captions. `spoken`: of the speaker. `failures` are those of the last videos, also of the links before this one."""
         self.store, self.youtube, self.ui, self.stop = files, youtube, ui, stop
-        self.lang = lang
+        self.lang, self.spoken = lang, spoken
         self.failures = deque(maxlen=SAME_FAILURES) if failures is None else failures
         before = files.manners()
         if not 0 <= time.time() - before.get("refused", 0) < SLOW_FOR:
@@ -224,13 +225,21 @@ class Engine:
     def known(self, video: dict) -> dict | None:
         """What YouTube said about it before, when that will do."""
         saved = self.store.load_raw(video["id"])
-        return saved if saved and saved.get("lang") == self.lang else None
+        if not saved or (self.spoken != languages.ANY and saved.get("spoken", "?") not in (None, self.spoken)):
+            return None
+        captions = saved["captions"]
+        language = captions.get("code") or languages.code_of(captions.get("language"))
+        if self.lang == languages.ANY:
+            return saved if language == saved.get("spoken") or saved.get("lang") in (None, languages.ANY) else None
+        return saved if language == self.lang else None
 
     def fetch(self, video: dict) -> dict:
         self.doing(video, "reading details")
         raw = self.call(self.youtube.details, video["id"])
         video["title"] = raw["title"] or video.get("title")
-        track, hidden = raw.pop("track"), raw.pop("captions_hidden", False)
+        track, hidden, there = raw.pop("track"), raw.pop("captions_hidden", False), raw.pop("available", [])
+        if self.spoken != languages.ANY and raw.get("spoken") not in (None, self.spoken):
+            raise Unavailable("other_speaker", instead=languages.name_of(raw["spoken"]))  # its captions are not even asked for
         self.doing(video, "reading captions")
         captions = None
         if track:
@@ -239,8 +248,8 @@ class Engine:
             except (NetworkProblem, Unavailable) as error:
                 log.info("captions of %s: %s", video["id"], error)
         if not captions:
-            if not track and not hidden:
-                raise Unavailable("no_captions")  # there are none, so nobody else is asked for them
+            if not track and not hidden:  # there are none, so nobody else is asked for them
+                raise Unavailable("other_language", instead=", ".join(there)) if there else Unavailable("no_captions")
             self.doing(video, "trying the backup tool")
             try:
                 captions = self.call(self.youtube.backup, video["id"], raw["title"])
@@ -348,7 +357,8 @@ class Engine:
                     continue
                 except Unavailable as error:
                     reason = error.reason
-                    result = {"no_captions": store.LISTED, "live": store.LATER, "not_released": store.LATER,
+                    video.update(instead=error.instead, wish={"other_language": self.lang, "other_speaker": self.spoken}.get(reason))
+                    result = {"no_captions": store.LISTED, "other_language": store.LISTED, "live": store.LATER, "not_released": store.LATER,
                               "unknown": store.FAILED}.get(reason, store.SKIPPED)
                     self.last_problem = str(error)
                 except NetworkProblem as error:
@@ -361,7 +371,7 @@ class Engine:
 
                 video.update(status=result, reason=reason, tried=time.time())
                 if result == store.FETCHED:
-                    video.update(title=raw["title"] or video.get("title"), reason=None, captions=raw["captions"]["kind"],
+                    video.update(title=raw["title"] or video.get("title"), reason=None, instead=None, spoken=languages.name_of(raw.get("spoken")), captions=raw["captions"]["kind"],
                                  language=raw["captions"]["language"], source=raw["captions"]["source"])
                     shared.add(describe(raw))
                 else:

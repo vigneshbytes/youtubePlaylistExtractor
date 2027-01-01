@@ -10,6 +10,7 @@ In SurfSense it changes nothing but the workspace it made itself, which it knows
 Of the others it counts folders and sources, and compares a fingerprint before and after: numbers, places, sizes and
 lengths. Their names and texts are not read."""
 
+import collections
 import contextlib
 import hashlib
 import itertools
@@ -356,7 +357,7 @@ def test_visit() -> None:
         before, known = guest(), len(asked())
         done = save(f"https://youtu.be/{video}", "--out", FILES, "--folder", "Single")
         now = [v for _, v in asked()[known:]]
-        note(f"{video}: YouTube was asked {now.count(video)} times, {done.event('video')[0]['result']}, refused {len(refusals(done))} times, {done.seconds:.0f} s, guest {before} -> {guest()}")
+        note(f"{video}: YouTube was asked {now.count(video)} times, {done.event('video')[0]['result']}, captions {done.event('video')[0].get('language')}, spoken {done.event('video')[0].get('spoken')}, refused {len(refusals(done))} times, {done.seconds:.0f} s, guest {before} -> {guest()}")
         assert video in now, "YouTube was not asked for this video, so this shows nothing"
         done.is_code(0)
         assert guest(), "nothing was written down about the guest"
@@ -389,6 +390,7 @@ def test_visit() -> None:
         now = [v for _, v in asked()[known:]]
         note(f"after resume: YouTube was asked {len(now)} times for {len(set(now))} different videos, refused {len(waits)} times, waits in minutes: {waits}, guest {before} -> {guest()}")
         done.is_code(0)
+        note(f"captions and speakers: {dict(collections.Counter((v.get('language'), v.get('spoken')) for v in done.event('video')))}")
         assert len(set(now)) == 17 and MATHS in now, "not every video was asked for"
         assert waits or len(now) <= 18, f"some were asked for twice: {sorted(v for v in set(now) if now.count(v) > 1)}"  # one may have been cut off
         assert waits or guest() == before, "it did not stay the same guest"

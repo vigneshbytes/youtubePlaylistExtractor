@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from yt2md import net, store
+from yt2md.languages import ANY, base, name_of
 
 log = logging.getLogger("yt2md")
 
@@ -24,9 +25,11 @@ class NetworkProblem(Exception):
 class Unavailable(Exception):
     """This video cannot be had. `reason` is one of render.REASONS."""
 
-    def __init__(self, reason: str, message: str = "") -> None:
+    def __init__(self, reason: str, message: str = "", *, instead: str | None = None) -> None:
+        """`instead`: the language that is there in place of the wanted one."""
         super().__init__(message or reason)
         self.reason = reason
+        self.instead = instead
 
 
 class NoPlaylist(Exception):
@@ -232,7 +235,8 @@ class YouTube:
     # --- a video ---
 
     def details(self, video_id: str) -> dict:
-        """Everything but the captions' text. `track` says where that is."""
+        """Everything but the captions' text. `track` says where that is, None when there are none in the wanted language,
+        and `available` which ones there are."""
         info = self._run(lambda ydl: ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False, process=False))
         self._remember()
         if not info:
@@ -261,7 +265,9 @@ class YouTube:
             "upload_date": _date(info), "duration": info.get("duration"),
             "description": info.get("description"), "tags": info.get("tags") or [],
             "chapters": [{"start": c.get("start_time"), "title": c.get("title")} for c in info.get("chapters") or []],
+            "spoken": spoken(info),
             "track": choose_track(info, self.lang),
+            "available": available(info),
             "captions_hidden": hidden,
         }
 
@@ -279,7 +285,7 @@ class YouTube:
             file.unlink(missing_ok=True)
         if not cues:
             raise NetworkProblem("YouTube returned empty captions")
-        return {"kind": track["kind"], "language": track["language"], "source": "yt-dlp", "cues": cues}
+        return {"kind": track["kind"], "language": track["language"], "code": base(track["code"]), "source": "yt-dlp", "cues": cues}
 
     def backup(self, video_id: str, title: str | None = None) -> dict:
         """The other tool, once. Its being blocked says nothing about yt-dlp."""
@@ -292,7 +298,7 @@ class YouTube:
             tracks = list(yta.YouTubeTranscriptApi(http_client=session).list(video_id))
             track = _choose_backup(tracks, self.lang, title)
             if not track:
-                raise Unavailable("no_captions")
+                raise Unavailable("other_language", instead=", ".join(dict.fromkeys(language_name(t.language) for t in tracks))) if tracks else Unavailable("no_captions")
             lines = track.fetch()
         except (yta.TranscriptsDisabled, yta.NoTranscriptFound) as error:
             raise Unavailable("no_captions") from error
@@ -305,7 +311,7 @@ class YouTube:
             raise NetworkProblem(type(error).__name__) from error
         cues = [[int(s.start * 1000), int((s.start + s.duration) * 1000), s.text] for s in lines]
         return {"kind": "automatic" if track.is_generated else "person",
-                "language": language_name(track.language), "source": "youtube-transcript-api", "cues": cues}
+                "language": language_name(track.language), "code": base(track.language_code), "source": "youtube-transcript-api", "cues": cues}
 
 
 def _TimedSession():
@@ -357,44 +363,65 @@ def language_name(name: str | None) -> str:
     return re.split(r" - | \(", name or "")[0].strip()
 
 
-def _base(code: str) -> str:
-    return code.lower().split("-")[0]
-
-
-def choose_track(info: dict, lang: str | None = None) -> dict | None:
-    """The spoken language, a person's captions before automatic ones, never a translation."""
+def _tracks(info: dict) -> tuple[list[dict], list[dict]]:
+    """(captions by people, automatic ones), never a translation."""
     def track(code: str, formats: list[dict], kind: str) -> dict | None:
         found = next((f for f in formats if f.get("ext") == "json3" and "tlang=" not in f.get("url", "")), None)
-        return found and {"given": found, "kind": kind, "code": code, "language": language_name(found.get("name")) or code}
+        return found and {"given": found, "kind": kind, "code": code, "language": language_name(found.get("name")) or name_of(code)}
 
     people = [t for code, f in (info.get("subtitles") or {}).items() if code != "live_chat" and (t := track(code, f, "person"))]
     automatic = [t for code, f in (info.get("automatic_captions") or {}).items() if (t := track(code, f, "automatic"))]
-    automatic.sort(key=lambda t: not t["code"].endswith("-orig"))
-    if lang:
-        for t in people + automatic:
-            if _base(t["code"]) == _base(lang):
-                return t
-    spoken = _base(automatic[0]["code"]) if automatic else _base(info.get("language") or "")
-    return next((t for t in people if _base(t["code"]) == spoken), None) or (automatic[0] if automatic else _likeliest(people, info.get("title")))
+    return people, sorted(automatic, key=lambda t: not t["code"].endswith("-orig"))
+
+
+ORIGINAL = 10  # how yt-dlp marks the sound track that YouTube calls "original". The others are dubbed
+
+
+def spoken(info: dict) -> str | None:
+    """The language of the speaker, None when YouTube does not say. Of a dubbed video, YouTube names the original sound track.
+    Of any other, it is what YouTube's own machine has heard, which can be wrong when somebody has a strong accent."""
+    sound = [(f.get("language_preference") or 0, base(f["language"])) for f in info.get("formats") or [] if f.get("language") and not f["language"].endswith("-desc")]
+    if original := [language for mark, language in sound if mark >= ORIGINAL]:
+        return original[0]
+    heard = {language for _, language in sound} or {base(t["code"]) for t in _tracks(info)[1]}
+    if len(heard) == 1:
+        return heard.pop()
+    return base(info["language"]) if info.get("language") else None  # several, and none is called the original
+
+
+def available(info: dict) -> list[str]:
+    people, automatic = _tracks(info)
+    return list(dict.fromkeys(t["language"] for t in people + automatic))
+
+
+def choose_track(info: dict, lang: str | None = None) -> dict | None:
+    """In this language, or None. Without one, in the spoken language. A person's captions before automatic ones."""
+    people, automatic = _tracks(info)
+    wanted = lang if lang and lang != ANY else spoken(info)
+    if found := next((t for t in people + automatic if base(t["code"]) == wanted), None):
+        return found
+    if lang and lang != ANY:
+        return None
+    return _likeliest(automatic or people, info.get("title"))
 
 
 def _likeliest(tracks: list, title: str | None, code=lambda t: t["code"]):
-    """Only a person's captions, in several languages, and YouTube does not say which one is spoken.
+    """Captions in several languages, and YouTube does not say which one is spoken.
     The list is in alphabetical order, so the first means nothing."""
     latin = sum(c < "\u0250" for c in title or "" if c.isalpha()) * 2 >= sum(c.isalpha() for c in title or "")
-    return next((t for t in tracks if (_base(code(t)) == "en") == latin), tracks[0] if tracks else None)
+    return next((t for t in tracks if (base(code(t)) == "en") == latin), tracks[0] if tracks else None)
 
 
 def _choose_backup(tracks: list, lang: str | None, title: str | None = None):
-    if lang:
-        for t in sorted(tracks, key=lambda t: t.is_generated):
-            if _base(t.language_code) == _base(lang):
-                return t
-    automatic = next((t for t in tracks if t.is_generated), None)
-    people = [t for t in tracks if not t.is_generated]
-    if automatic is None:
+    def first(wanted: str, among: list):
+        return next((t for t in among if base(t.language_code) == wanted), None)
+    people, automatic = [t for t in tracks if not t.is_generated], [t for t in tracks if t.is_generated]
+    if lang and lang != ANY:
+        return first(lang, people + automatic)
+    if not automatic:
         return _likeliest(people, title, lambda t: t.language_code)
-    return next((t for t in people if _base(t.language_code) == _base(automatic.language_code)), automatic)
+    heard = _likeliest(automatic, title, lambda t: t.language_code)
+    return first(base(heard.language_code), people) or heard
 
 
 def parse_json3(data: dict) -> list[list]:

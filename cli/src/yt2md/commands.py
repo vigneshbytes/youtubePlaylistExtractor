@@ -8,7 +8,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from yt2md import check, engine, links, memory, paths, saved, surfsense, text, ui
+from yt2md import check, engine, languages, links, memory, paths, saved, surfsense, text, ui
 from yt2md.problems import Problem
 from yt2md.sources import WHERE, SourceCommands
 
@@ -17,6 +17,15 @@ class Commands(SourceCommands):
     """Part of the program in cli.py."""
 
     # --- links ---
+
+    @staticmethod
+    def language(said: str | None, how: str) -> str | None:
+        """As a code. None when nothing was said."""
+        if said is None:
+            return None
+        if code := languages.code_of(said):
+            return code
+        raise Problem(2, f'"{said}" is no language. Give its name or code, such as English, en or hi, or "{languages.ANY}" for whatever is spoken: {how}', "input")
 
     def given(self, rest: list[str]) -> str:
         """The text of a command: its words, a file, or - for what is piped in."""
@@ -231,6 +240,10 @@ class Commands(SourceCommands):
             chosen = self.choose_workspace(books.workspaces(), value)
             books.close()
             value, said, more["workspace_name"] = str(chosen.id), f'Remembered: workspace {chosen.id}, "{chosen.name}".', chosen.name
+        elif name in (memory.LANG, memory.SPOKEN):
+            value = self.language(value, f"yt2md remember {name} CODE") or ""
+            what = "captions in" if name == memory.LANG else "only videos in which the speaker speaks"
+            said = f"Remembered: {what} {'any language' if value == languages.ANY else languages.name_of(value)}."
         else:
             folder = self.memory.folder(value)
             if name == memory.SURFSENSE:
@@ -257,6 +270,10 @@ class Commands(SourceCommands):
     def do_forget(self, rest: list[str]) -> int:
         if len(rest) != 1:
             raise Problem(2, "Say which name: yt2md forget lectures", "input")
+        if rest[0].strip().lower() == memory.LINE:
+            count = self.store.drop_line()
+            self.ui.tell("forgotten", f"Forgotten: what was still in line, {count} {'command' if count == 1 else 'commands'}. What is saved stays.", name=memory.LINE, count=count)
+            return 0
         if not self.memory.forget(rest[0]):
             raise Problem(2, f'"{rest[0]}" was not remembered. See the names with: yt2md remember', "not_found")
         self.ui.tell("forgotten", f"Forgotten: {rest[0].lower()}. The folder itself is as it was.", name=rest[0].lower())

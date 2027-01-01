@@ -21,9 +21,33 @@ Decide the structure yourself when the person leaves it to you: look at what is 
 1. Shells that were open before the installation do not know the word `yt2md`. Then put the full path in its place, here and in every `next`:
    `"%LOCALAPPDATA%\yt2md\bin\yt2md.exe"` on Windows (in PowerShell `& "$env:LOCALAPPDATA\yt2md\bin\yt2md.exe"`, in Git Bash
    `"$LOCALAPPDATA/yt2md/bin/yt2md.exe"`), `~/.local/share/yt2md/bin/yt2md` on Linux.
-2. Look: `yt2md remember --json` and `yt2md surfsense --json`. Then ask what is still open, once and together: where to save
-   (`yt2md remember out "D:\Study"`), and which SurfSense workspace is meant when there are several (`yt2md remember workspace 2`).
+2. Look: `yt2md remember --json` and `yt2md surfsense --json`. What they answer, you need not ask.
 3. Offer to note in the file you always read, such as CLAUDE.md, that yt2md is there, its full path, and to run `yt2md guide` before using it.
+
+## Before you save: what to ask
+
+Ask only what the person has not said, what is not remembered, and what you cannot find out. Put it into **one** message, with a proposal for each, and
+begin when it is answered. When nothing is open, ask nothing and begin.
+
+| What | Ask when | Otherwise |
+|---|---|---|
+| Where to save | nothing was said, and `remember` has no `out` | Downloads. Keep the answer: `yt2md remember out "D:\Study"` |
+| How to organize | there are several links, and no order was given. Propose folders | a playlist gets a folder with its name |
+| A link that names a video and a playlist, or a playlist for several folders | it is not clear which is meant | do as they said |
+| Only videos in which the speaker speaks English, or also others with English captions? | the first time they save several videos | all with English captions. Keep the answer: `yt2md remember spoken en` |
+| Into SurfSense, and which workspace | they want it there, and there are several, or none that fits | the only one. Keep the answer: `yt2md remember workspace 2` |
+| More than 200 videos, about 80 minutes or more | always. Also say that a laptop should be plugged in, with its lid open | |
+
+**Never ask about the language of the captions.** It is English, unless the person said something else: then `--lang hi`, or `yt2md remember lang hi` for always.
+**Ask for SurfSense to be opened only when it is needed:** when you are about to put something into it or change something there, and
+`yt2md surfsense --json` says that it is not open. Not before a long saving: then at its end. Looking and searching never need it.
+
+**Come back to the person** in the middle only when you cannot go on without them. At the end, always tell them what was not saved, with titles and reasons:
+
+- `other_language`: it has no English captions anywhere. `instead` says which ones there are. Ask whether they want those: `yt2md resume r3 --lang any`.
+- `other_speaker`: somebody speaks another language in it, the one in `instead`. YouTube's computer can be wrong about a strong accent, so show the titles, and
+  ask whether one of them belongs in all the same: `yt2md resume r3 --spoken any`.
+- Videos that were saved with `spoken` null: YouTube does not know who speaks. Say so, when only English speakers were wanted.
 
 ## Rules
 
@@ -38,6 +62,8 @@ Decide the structure yourself when the person leaves it to you: look at what is 
    them. When one could not be saved at all, such as a private playlist or one of more than 200 videos without `--all`, `status` has a
    `not_done` line with the reason, for a day. So look there at the end. Everything else works meanwhile, too, except `move`, `rename`, `organize` and `rebuild` for files on the computer (`busy`).
    When the **internet goes away**, it waits up to 30 minutes (`no_internet`) and goes on by itself. If it gave up after that (exit code 5), `yt2md resume` goes on.
+   **When it broke off,** for whatever reason, `yt2md resume` goes on with everything: the run, the rest of its command, and what had joined. When the person does not want
+   that any more: `yt2md forget line`.
 4. The last line of nearly every command has `next`: what can be done now, with the command in `run`. Words in capitals in it, such as `N`,
    `ITEM` or `FOLDER`, are yours to fill in. These are proposals: what the person asked for comes first. An `error` line has a
    `kind`, which never changes, a `message` to pass on, and `next` too.
@@ -73,7 +99,8 @@ a person will read, leave `--json` out there. And do not redirect standard error
 `not_there` (deleted, mistyped or a private playlist), `cut_off`, `not_youtube`, `channel`, `search`, `clip`, `mix`,
 `needs_sign_in`, `names_nothing`, `damaged`. `unsure` has `restricted` or `not_checked`. Tell the person about the broken ones and ask for the right links.
 
-What `check` finds is known for an hour: saving the same links then leaves the broken ones out and asks nothing again. So check first, then save. Links that were
+What `check` finds is known for an hour: saving the same links then leaves the broken ones out and asks nothing again. So check first, then save. **For more than about 20 links** use `yt2md check --offline`: it finds the
+wrong ones by their form, and does not ask YouTube so much right before the saving. Links that were
 not checked are tried when it is their turn, and those whose form is wrong are left out at once. A link that names both a video and a playlist
 needs `--video` or `--playlist`.
 
@@ -115,6 +142,8 @@ yt2md keeps track of what it moved, so do not move its files in another way.
 - `yt2md remember out "D:\Study"`: where to save from now on.
 - `yt2md remember surfsense "C:\Users\NAME\.surfsense"`: only needed when `yt2md surfsense` does not find it by itself. Any folder inside it will do.
 - `yt2md remember workspace 2`: the workspace in SurfSense, by number or name. Needed when there are several.
+- `yt2md remember lang hi`: captions in another language than English from now on. `any` is the one that is spoken.
+- `yt2md remember spoken en`: only videos in which this language is spoken.
 - `yt2md remember` lists them, `yt2md forget NAME` forgets one.
 
 ## SurfSense
@@ -167,9 +196,9 @@ yt2md surfsense organize plan.json --workspace 5 --wait --json
 
 | `event` | From | Important fields |
 |---|---|---|
-| `link`, `checked` | `check`, saving several links | `state`, `what`, `title`, `url`, `kind`, `message` |
+| `link`, `checked` | `check`. When saving several links, `link` only for those that are left out | `state`, `what`, `title`, `url`, `kind`, `message` |
 | `start` | saving | `run`, `title`, `to_do`, `folder`, `seconds_estimate` |
-| `video` | saving | `id`, `title`, `result`, `reason`, `file`, `done`, `to_do`, `percent`, `seconds_left` |
+| `video` | saving | `id`, `title`, `result`, `captions`, `language`, `spoken`, `file`, or `reason` and `instead`; `done`, `to_do`, `percent`, `seconds_left` |
 | `wait`, `alive` | saving | `reason`: `youtube_refusing` or `no_internet`, and how long it waits; `alive` comes every minute meanwhile |
 | `joined` | saving, while another one is | `links`, `place` in the line. Nothing more to do but to look with `status` later |
 | `end` | saving | `code`, `saved`, `left`, `missing`, `folder` |
