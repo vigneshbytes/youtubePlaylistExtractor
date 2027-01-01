@@ -49,6 +49,7 @@ you ask. When the person said that they want another language: `--lang hi`, or `
 | `other_speaker` | The language in `instead` is spoken. There are English captions, but as a translation, by a person or of a dubbed voice | Leave it out, or take the translation: `yt2md resume r3 --spoken any` |
 | `other_language` | No English captions, only those in `instead`. At most YouTube's machine could translate them, and that is never used | Leave it out, or take it in that language: `yt2md resume r3 --lang any` |
 
+For several single videos at once, give their links again in one command with the same option. Each goes into the folder that it was meant for.
 YouTube's computer can take English with a strong accent for another language, so show the titles: the person may know better. Do not decide for them, and do not use
 `--spoken any` or `--lang any` before they have answered. When they always want the same: `yt2md remember spoken any`.
 Videos that were saved with `spoken` null: YouTube does not know who speaks. Say how many, and which ones.

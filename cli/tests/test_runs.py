@@ -1256,3 +1256,16 @@ def test_a_killed_command_leaves_its_links(world):
     told = world.run("forget", "line", "--json").event("forgotten")[0]
     assert told["count"] == 2 and world.run("resume", *NOW).event("nothing_to_do") and world.fetched() == ["vid00000001", "vid00000002"]
     assert world.run("remember", "line", str(world.out), "--json").code == 2
+
+
+def test_several_translations_are_allowed_afterwards_in_one_command(world):
+    """Single videos from two folders, left out, and then the person says yes to some of them."""
+    world.playlist("Lecture HINDI 1", "Lecture HINDI 2", "Lecture HINDI 3", "Lecture 4")
+    first = world.run("https://youtu.be/vid00000001", "https://youtu.be/vid00000004", "--folder", "Week 1", *NOW)
+    second = world.run("https://youtu.be/vid00000002", "https://youtu.be/vid00000003", "--folder", "Week 2", *NOW)
+    assert first.code == second.code == 3 and world.files("Week 1") == ["Lecture 4.md"] and not world.files("Week 2")
+    world.youtube.calls = []
+    done = world.run("https://youtu.be/vid00000001", "https://youtu.be/vid00000003", "--spoken", "any", *NOW)
+    assert done.code == 0 and world.fetched() == ["vid00000001", "vid00000003"]
+    assert world.files("Week 1") == ["Lecture 4.md", "Lecture HINDI 1.md"] and world.files("Week 2") == ["Lecture HINDI 3.md"]
+    assert world.run("https://youtu.be/vid00000002", *NOW).code == 0 and world.fetched() == ["vid00000001", "vid00000003"]  # the one without a yes stays out
