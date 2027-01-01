@@ -1187,7 +1187,8 @@ def test_only_videos_whose_speaker_speaks_english(world):
     assert world.fetched() == ["vid00000002", "vid00000003"] and [(v["result"], v.get("reason")) for v in done.event("video")] == [("saved", None), ("listed", "other_language")]
 
 
-def test_language_and_speaker_are_remembered(world):
+def test_language_and_speaker_are_remembered(world, monkeypatch):
+    monkeypatch.chdir(world.out)
     assert world.run("remember", "spoken", "english", "--json").event("remembered")[0]["value"] == "en"
     assert world.run("remember", "lang", "Hindi", "--json").event("remembered")[0]["value"] == "hi"
     world.playlist("Lecture 1", "Lecture HINDI 2")
