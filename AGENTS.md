@@ -110,7 +110,7 @@ give me any text with YouTube links in it", or "I can make a workspace for your 
 - About 25 seconds for each video, on purpose. Give all links in one command, start it in the background, and look with `yt2md status --limit 1 --json`.
 - YouTube refuses now and then, often near the beginning. yt2md waits 10 minutes or longer and goes on by itself. Do not stop it, and use no VPN, proxy,
   cookies or sign-in to get around it. On exit code 4, tell the person, and try again some hours later.
-- More links while it is saving: just give them. They join it (`joined`), and that command is done.
+- More links while it is saving: just give them. They join it (`joined`), and that command is done. At the end, look with `status` whether one is `not_done`.
 - To change something in SurfSense, it must be open (exit code 6). For looking and searching it need not be.
 - For more than one or two changes write a plan, and use `yt2md surfsense organize PLAN.json --wait --json`. A mistake in it changes nothing.
 - A new workspace shows up in SurfSense's window only after SurfSense was closed and opened again. Everything else shows up by itself.
@@ -138,7 +138,7 @@ The manual, with every option and what is tested and what is not: [README.md](RE
 | `cli/tests/windows/` | Tests for a real Windows computer. `full.ps1` removes an installed yt2md and, at the end, its own. For testing only |
 | `install.ps1`, `install.sh` | The installers. The website serves them from `main`, so a push there reaches people at once |
 | `index.html`, `test/` | The page: playlist links, and a second tab about yt2md. `npm install`, then `npm run lint` and `npm test` |
-| `CHANGELOG.md` | What is new, for people. Add to it with every change they can notice |
+| `CHANGELOG.md` | What is new, for people. Add to it with every change they can notice. A new version also gets a tag, `v0.6.1`, once it is on `main` and its tests passed there |
 | `docs/` | Plans from before it was built. Where they differ, the README is right |
 
 - The tests compare README.md, this file, `guide.md` and the second tab of `index.html` with the program and with each other. Change them together. `guide.md` is plain ASCII.

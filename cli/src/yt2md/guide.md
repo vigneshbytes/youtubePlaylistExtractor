@@ -35,7 +35,8 @@ Decide the structure yourself when the person leaves it to you: look at what is 
    it does now, the second its progress. After a refusal by YouTube it waits 10 to 60 minutes by itself, and starting it again does not shorten that
    (`rest_left` in the first line says how many seconds are left). Do not stop it, and use no VPN, proxy or cookies to get around it.
    **More links meanwhile:** just give them in another command. It ends at once with `joined`, and the running one does them next: its output and `status` show
-   them. Everything else works meanwhile, too, except `move`, `rename`, `organize` and `rebuild` for files on the computer (`busy`).
+   them. When one could not be saved at all, such as a private playlist or one of more than 200 videos without `--all`, `status` has a
+   `not_done` line with the reason, for a day. So look there at the end. Everything else works meanwhile, too, except `move`, `rename`, `organize` and `rebuild` for files on the computer (`busy`).
    When the **internet goes away**, it waits up to 30 minutes (`no_internet`) and goes on by itself. If it gave up after that (exit code 5), `yt2md resume` goes on.
 4. The last line of nearly every command has `next`: what can be done now, with the command in `run`. Words in capitals in it, such as `N`,
    `ITEM` or `FOLDER`, are yours to fill in. These are proposals: what the person asked for comes first. An `error` line has a
@@ -170,9 +171,9 @@ yt2md surfsense organize plan.json --workspace 5 --wait --json
 | `start` | saving | `run`, `title`, `to_do`, `folder`, `seconds_estimate` |
 | `video` | saving | `id`, `title`, `result`, `reason`, `file`, `done`, `to_do`, `percent`, `seconds_left` |
 | `wait`, `alive` | saving | `reason`: `youtube_refusing` or `no_internet`, and how long it waits; `alive` comes every minute meanwhile |
-| `joined` | saving, while another one is | `links`, `place` in the line. Nothing more to do |
+| `joined` | saving, while another one is | `links`, `place` in the line. Nothing more to do but to look with `status` later |
 | `end` | saving | `code`, `saved`, `left`, `missing`, `folder` |
-| `now`, `run`, `status` | `status`, `status r3`, `status --limit 1` | `now`: `doing` (null when nothing runs), `done`, `to_do`, `seconds_left`, `wait_left`, `rest_left`. `run`: one for each playlist, the one worked on last first. `status`: `runs`, `unfinished`, `in_line` |
+| `now`, `run`, `not_done`, `status` | `status`, `status r3`, `status --limit 1` | `now`: `doing` (null when nothing runs), `done`, `to_do`, `seconds_left`, `wait_left`, `rest_left`. `run`: one for each playlist, the one worked on last first. `not_done`: `url`, `kind`, `message` of a link that had joined and could not be saved. `status`: `runs`, `unfinished`, `in_line` |
 | `file`, `files`, `organized` | `files`, `move`, `rename`, `organize` | `video`, `title`, `language`, `file`, `was`, `folder`, `surfsense`; `moved`, `empty` |
 | `workspace` | `surfsense workspace` | `id`, `name`, `result`: `made` or `already_there` |
 | `folder`, `source`, `tree` | `surfsense tree` | `id`, `path`; `title`, `folder`, `status`, `file` |

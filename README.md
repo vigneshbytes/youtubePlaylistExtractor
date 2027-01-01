@@ -123,7 +123,7 @@ wget -qO- https://vigneshbytes.github.io/youtubePlaylistExtractor/install.sh | s
   Installing Python, yt-dlp and youtube-transcript-api. This takes a minute or two
 
   ✓ Windows 11, AMD64, 8 cores, 16 GB memory, 120 GB free
-  ✓ yt2md 0.6.0 on Python 3.13.18
+  ✓ yt2md 0.6.1 on Python 3.13.18
   ✓ yt-dlp                  2026.12.12
   ✓ youtube-transcript-api  1.2.6
   ✓ Rich                    15.0.0
@@ -149,7 +149,8 @@ Start small, with a playlist of about 5 videos.
 4. **Wait.** The bar shows how far it is and how long is left. It pauses between videos
    on purpose: about 40 minutes for 87 videos. If YouTube refuses for a while, yt2md waits
    10 minutes or longer, by itself, and goes on. Just leave it running.
-   yt2md keeps the computer awake, but closing a laptop's lid still pauses it. The first files
+   yt2md keeps the computer awake, but closing a laptop's lid still pauses it. Plug a laptop in
+   for a long list: on battery, Windows may put it to sleep all the same. The first files
    appear after five videos.
 5. **Read the report.** It lists what was saved, what was skipped, and why.
 
@@ -279,6 +280,14 @@ Run `yt2md doctor` first. It fixes most problems.
 | The installer is blocked | Your antivirus or workplace blocks it. Ask whoever manages the computer |
 | No internet, but the browser works | Turn off the VPN, or try another network. An antivirus or a company that looks into secure connections should be no problem |
 
+**Back to an earlier version,** should an update ever cause trouble. Paste this into PowerShell, with the number you want from the [changelog](CHANGELOG.md), from 0.6.0 on:
+
+```bat
+powershell -ExecutionPolicy Bypass -c "Set-Item env:YT2MD_SOURCE 'https://github.com/vigneshbytes/youtubePlaylistExtractor/archive/refs/tags/v0.6.0.zip#subdirectory=cli'; irm https://vigneshbytes.github.io/youtubePlaylistExtractor/install.ps1 | iex"
+```
+
+`yt2md update` then stays with that version, and only renews yt-dlp. The usual [install line](#1-install-once) brings you to the newest again. What you saved stays.
+
 Still stuck? [Open an issue](https://github.com/vigneshbytes/youtubePlaylistExtractor/issues)
 and paste what `yt2md doctor` shows. It names no person, computer or address.
 
@@ -288,7 +297,7 @@ and paste what `yt2md doctor` shows. It names no person, computer or address.
   and the download sites when installing or updating. To YouTube you are a guest without an account, the same one each time, as with a browser: the note for that is
   `cache/guest.txt` in the [tool's folder](#how-it-works-inside), and it goes when you uninstall.
 - **Personal study only.** Transcripts belong to their authors. YouTube's
-  terms restrict automated access, so using this is your own decision.
+  terms restrict automated access, so using this is your own decision. yt2md is not connected to YouTube, Google or SurfSense.
 - **Mistakes:** automatic captions get names and formulas wrong.
 - **YouTube can refuse any time.** It then asks for proof that you are not a robot, which yt2md does not
   give and does not try to get around. It asks for little, waits when told to, and never
@@ -323,7 +332,7 @@ output means. The same text is [here](cli/src/yt2md/guide.md). In short:
 | `yt2md "LINK" [options]` | Saves a playlist or video. Any text with links in it may be given; those that cannot be right, or that a check has just found broken, are left out and named. While another yt2md is saving, the links join it (`joined`) | Yes |
 | `yt2md check "TEXT"` | Finds the links in a text and says which ones work, with their titles. What it finds is known for an hour, also to saving | One small request for each link, 2 seconds apart |
 | `yt2md resume [RUN]` | Continues an unfinished run, the last one by default, and then links that are still in line. With none, tries failed videos again | Yes |
-| `yt2md status [RUN ...]` | What is running right now, also from another window, and how long YouTube is still left alone after a refusal. Then every run, or only these, with its number and progress, and the videos that could not be saved | No |
+| `yt2md status [RUN ...]` | What is running right now, also from another window, and how long YouTube is still left alone after a refusal. Then every run, or only these, with its number and progress, and the videos that could not be saved. For a day also the links that had joined and could not be saved at all | No |
 | `yt2md files [ITEM ...]` | Lists saved files, and where SurfSense has them | No |
 | `yt2md move ITEM ... --to "A/B"` | Files saved files in a folder, which is made next to them, or in `--out`. A folder is moved with the folders in it, as far as they hold `.md` files, and a playlist goes on in the new place | No |
 | `yt2md rename FOLDER "NAME"` | Another name for a folder on the computer. Files keep the title of their video | No |
@@ -358,7 +367,7 @@ An `ITEM` is a file, a folder, a run such as `r3`, a video's code or link, or a 
 | `--all` | off | Confirms a run of more than 200 videos. Remembered, so `resume` does not need it again |
 | `--video` / `--playlist` | asks | What to take when a link names both |
 | `--retry-skipped` | off | Also tries `skipped` videos (private, deleted and so on) and `listed` ones (no captions) again |
-| `--dry-run` | off | Shows what would be fetched and how long it takes, saves nothing |
+| `--dry-run` | off | Shows what would be fetched and how long it takes, saves nothing, also nothing that is still in line |
 | `--yes` | off | Asks nothing and takes the safe answer |
 | `--json` | off | One JSON object per line on standard output; messages go to standard error |
 | `--write FILE` | | Writes the answer into a new file instead of showing it, for `check`, `status`, `files`, `surfsense`, `remember`, `guide` and `doctor`. Use it in Windows PowerShell in place of `>`, which breaks Hindi and other letters |
@@ -415,9 +424,10 @@ Watch Later, Liked videos, private playlists, other websites.
 - **`--dry-run`** gives `start`, with the expected time in `seconds_estimate`, and a `video` line for
   each video it would fetch.
 - **`status`** gives `now` first, with `doing` (null when nothing runs), the progress of the run, and `rest_left`: the seconds YouTube is still left alone after a refusal.
-  Then one `run` per playlist, the one that was worked on last first, with the counts of `end`, the `folder`, and `finished`: true once every video was tried, even if some failed. At the end
+  Then one `run` per playlist, the one that was worked on last first, with the counts of `end`, the `folder`, and `finished`: true once every video was tried, even if some failed. Then a `not_done` for each link
+  that had joined in the last day and could not be saved at all, with its `url`, `kind` and `message`. At the end
   `status`, with the number of `runs`, of `unfinished` ones, and of commands whose links are still `in_line`.
-- **`joined`** is the answer when another yt2md is saving: it does these links next, and its own output shows them. `place` is the place in the line.
+- **`joined`** is the answer when another yt2md is saving: it does these links next, and its own output shows them, `status` as well. `place` is the place in the line.
 - **`error`** has a `kind`, which stays the same in every version. A command stopped with Ctrl+C ends with the kind `stopped`, and `changed` says how much had been done.
 - **`doctor`** gives `ok`, `system`, `parts` with versions, `problems`, `repaired`, `ytdlp_age_days`, and `on_path`: whether new
   terminals know the command (null when yt2md was not set up by its installer).
@@ -497,7 +507,7 @@ A file it already has in another folder is not added a second time.
 |---|---|---|
 | Tool data | `%LOCALAPPDATA%\yt2md` | `~/.local/share/yt2md` |
 
-Inside: `runs/` (progress, the folder you chose, and links in line), `cache/` (the guest, and the last link checks), `memory.json` (what you let it remember), `raw/` (one JSON file per video with what YouTube returned: captions with
+Inside: `runs/` (progress, the folder you chose, links in line, and those that could not be done), `cache/` (the guest, and the last link checks), `memory.json` (what you let it remember), `raw/` (one JSON file per video with what YouTube returned: captions with
 their times, and details), `youtube.json` (when YouTube was last asked, and whether it refused), `logs/` (the last 30 saving runs, and `commands.log` for everything else), and the tool with its own Python. About
 200 MB in all. The variable `YT2MD_HOME` moves it to another, new folder. Nothing but `.md` files is put in the output folder.
 

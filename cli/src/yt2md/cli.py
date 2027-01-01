@@ -184,6 +184,9 @@ class App(Commands):
     def in_turn(self, first: Callable[[], int]) -> int:
         """`first`, and then the links that were given to other yt2mds meanwhile. YouTube sees one visitor who takes
         one video after another, and not several who come and go."""
+        if self.args.dry_run:  # it saves nothing, so nothing of what is in line either
+            with self.alone():
+                return first()
         code, begun, failed = 0, False, None
         left: list[Path] = []
         while True:
@@ -254,15 +257,19 @@ class App(Commands):
         may be on a disk that never comes back."""
         self.done.add(file)
         mine, asks = self.args, self.ui.interactive
+        wanted: list[links.Link] = []
+        not_done: list[tuple[links.Link, Problem]] = []
         try:
+            wanted = [links.Link(*link) for link in job["links"]]
             self.args = argparse.Namespace(**{**vars(mine), **{k: v for k, v in job["options"].items() if k in PASSED_ON}})
             self.ui.interactive = False  # whoever sits here has not given these
-            code = self.do_links([links.Link(*link) for link in job["links"]])
+            code = self.do_links(wanted, not_done)
         except Problem as problem:
             self.ui.problem(problem)
             code = problem.code
-        except Exception:
+        except Exception as error:
             file.unlink(missing_ok=True)  # or it would end every yt2md from now on
+            self.store.note_not_done([(check.address(link), "unexpected", f"Something unexpected went wrong ({type(error).__name__}).") for link in wanted])
             raise
         finally:
             self.args, self.ui.interactive = mine, asks
@@ -271,8 +278,10 @@ class App(Commands):
         job["tried"] = job.get("tried", 0) + 1
         if code not in ENOUGH or job["tried"] >= TRIES:
             file.unlink(missing_ok=True)
+            # Whoever gave them has gone, and does not see what is said here.
+            self.store.note_not_done([(check.address(link), problem.kind, str(problem)) for link, problem in not_done])
             if code in ENOUGH:
-                self.ui.warn("This was tried several times and is given up: " + " ".join(check.address(links.Link(*link)) for link in job["links"]))
+                self.ui.warn("This was tried several times and is given up: " + " ".join(map(check.address, wanted)))
         else:
             store.write_file(file, json.dumps(job, ensure_ascii=False))
         return code
@@ -394,6 +403,8 @@ class App(Commands):
                 self.ui.say(f"{run['run']:<5}{n['saved']:>4} of {n['total']:<4} {state:<10} {text.one_line(run['title'])[:50]}   {paths.short(run['folder'])}")
                 for video in ui.unsaved(run):
                     self.ui.say(f"          not saved: {ui.missing(video)}")
+        for one in [] if rest else self.store.not_done():
+            self.ui.tell("not_done", f"  not saved: {one['url']}\n             {one['message']}", **{k: one[k] for k in ("url", "kind", "message")})
         waiting, line = [r for r in runs if not r["finished"]], len(self.store.line())
         more = f"  and {len(runs) - len(shown)} more" if len(runs) > len(shown) else "" if runs else "No runs yet."
         more = "\n".join(filter(None, [more, f"  {line} more {'was' if line == 1 else 'were'} given meanwhile, and come next." if line else ""]))
@@ -481,13 +492,18 @@ class App(Commands):
 
     # --- links ---
 
-    def do_links(self, wanted: list[links.Link]) -> int:
-        """Several links one after another. The worst result is the one returned."""
+    def do_links(self, wanted: list[links.Link], not_done: list[tuple[links.Link, Problem]] | None = None) -> int:
+        """Several links one after another. The worst result is the one returned. In `not_done` come those that could
+        not be saved at all, and why."""
         worst = 0
         for link in wanted:
+            if not self.args.dry_run:
+                self.store.forget_not_done(check.address(link))  # it is tried again now
             try:
                 code = self.do_link(link)
             except Problem as problem:
+                if not_done is not None:
+                    not_done.append((link, problem))
                 if len(wanted) == 1:
                     raise
                 self.ui.problem(problem)
@@ -553,8 +569,9 @@ class App(Commands):
         youtube = self.reader()
         worker = engine.Engine(self.store, youtube, self.ui, self.stop)
         try:
-            worker.rest()
-            return worker.patiently(work, youtube)
+            with system.awake():  # a refusal is waited for here, too, for up to an hour
+                worker.rest()
+                return worker.patiently(work, youtube)
         except Blocked:
             raise Problem(4, "YouTube is refusing requests from your connection right now. Try again in a few hours.") from None
         except NoPlaylist:

@@ -18,6 +18,7 @@ log = logging.getLogger("yt2md")
 STARTING = "starting"
 WAITING, FETCHED, SAVED = "waiting", "fetched", "saved"
 SKIPPED, LISTED, LATER, FAILED = "skipped", "listed", "later", "failed"
+NOT_DONE_FOR, NOT_DONE_MOST = 86400, 20  # links that could not be saved are told for a day
 LISTED_AGAIN_AFTER = 7 * 86400  # automatic captions can arrive days after a video
 PATIENCE = 5  # seconds, for a file that somebody else is reading
 
@@ -189,6 +190,25 @@ class Store:
             except OSError as error:  # still there, but not to be read now: it is not lost
                 log.info("%s cannot be read: %s", file.name, error)
         return None
+
+    def not_done(self) -> list[dict]:
+        """{url, kind, message, at}: links that had joined and could not be saved at all. Whoever gave them was gone by then."""
+        try:
+            told = json.loads((self.runs / "not-done.list").read_text(encoding="utf-8"))
+            return [{"url": str(t["url"]), "kind": t["kind"], "message": str(t["message"]), "at": t["at"]} for t in told if 0 <= time.time() - t["at"] < NOT_DONE_FOR]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+
+    def note_not_done(self, more: list[tuple[str, str | None, str]]) -> None:
+        if more:
+            new = [{"url": url, "kind": kind, "message": message, "at": time.time()} for url, kind, message in more]
+            before = [t for t in self.not_done() if t["url"] not in [n["url"] for n in new]]
+            write_file(self.runs / "not-done.list", json.dumps((before + new)[-NOT_DONE_MOST:], ensure_ascii=False))
+
+    def forget_not_done(self, url: str) -> None:
+        known = self.not_done()
+        if (left := [t for t in known if t["url"] != url]) != known:
+            write_file(self.runs / "not-done.list", json.dumps(left, ensure_ascii=False))
 
     # --- runs ---
 

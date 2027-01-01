@@ -904,6 +904,66 @@ def waiting_line(world, *links, **options):
     return files
 
 
+def given_meanwhile(world, *wanted, **more):
+    """As `join` writes it down, with every option."""
+    from yt2md import cli
+    files = store.Store(world.home)
+    files.prepare()
+    blank = vars(cli.parser().parse_args([]))
+    files.join({"links": [list(w) for w in wanted], "options": {**{k: blank[k] for k in cli.PASSED_ON}, "out": str(world.out), **more}})
+    return files
+
+
+def test_a_dry_run_saves_nothing_of_what_is_in_line(world):
+    files = given_meanwhile(world, (None, "vid00000002"))
+    done = world.run("https://youtu.be/vid00000001", "--dry-run", *NOW)
+    assert done.code == 0 and [v["result"] for v in done.event("video")] == ["to_do"]
+    assert not world.fetched() and len(files.line()) == 1 and not list(world.out.rglob("*.md"))
+    world.run("https://youtu.be/vid00000001", *NOW)
+    assert world.fetched() == ["vid00000001", "vid00000002"] and not files.line()
+
+
+def test_the_computer_stays_awake_while_a_playlist_is_waited_for(world, monkeypatch):
+    import contextlib
+    from yt2md import system
+    awake, waits = [], []
+
+    @contextlib.contextmanager
+    def stays():
+        awake.append(1)
+        try:
+            yield
+        finally:
+            awake.pop()
+    monkeypatch.setattr(system, "awake", stays)
+    monkeypatch.setattr(engine, "REST", 3600)
+    monkeypatch.setattr(engine.Engine, "pause", lambda self, seconds, reason=None: waits.append((reason, len(awake))) if reason else None)
+    files = store.Store(world.home)
+    files.note_manners(refused=time.time(), until=time.time() + 600, times=1, slower=2, calm=0)
+    world.playlist("Lecture 1")
+    world.run(LINK, *NOW)
+    assert waits and set(waits) == {("youtube_refusing", 1)} and not awake
+
+
+def test_status_tells_which_joined_links_could_not_be_saved(world, monkeypatch):
+    """The command that gave them ended long ago, and only the running one has said why."""
+    files = given_meanwhile(world, ("PLdoesnotexist000", None), (None, "vid00000002"))
+    given_meanwhile(world, ("PLneitherthisone0", None))
+    world.run("https://youtu.be/vid00000001", *NOW)
+    told = world.run("status", "--json")
+    assert [e["url"][-17:] for e in told.event("not_done")] == ["PLdoesnotexist000", "PLneitherthisone0"] and world.fetched() == ["vid00000001", "vid00000002"]
+    assert all("private, deleted or mistyped" in e["message"] and set(e) == {"event", "url", "kind", "message"} for e in told.event("not_done"))
+    assert "not saved: https://www.youtube.com/playlist?list=PLdoesnotexist000" in world.run("status").out
+    assert not world.run("status", "r1", "--json").event("not_done")
+    world.run("https://www.youtube.com/playlist?list=PLdoesnotexist000", "--dry-run", *NOW)
+    assert len(files.not_done()) == 2
+    world.run("https://www.youtube.com/playlist?list=PLdoesnotexist000", *NOW)  # who tries it again sees the answer
+    assert [e["url"][-17:] for e in files.not_done()] == ["PLneitherthisone0"]
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 2 * 86400)
+    assert not files.not_done()
+
+
 def test_what_was_given_at_the_very_last_moment_is_done_too(world, monkeypatch):
     unlock, given = store.Store.unlock, []
 
